@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cutoff</title>
+<style>
+  :root{
+    --void:#0c0503;
+    --burg:#140404;
+    --coral:#e8643f;
+    --orange:#f2803a;
+    --gold:#f2b04a;
+    --amber:#ffd98a;
+    --cream:#f5e6c8;
+    --paper:#120806;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--paper);overflow:hidden}
+  body{
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif;
+    color:var(--cream);
+    cursor:none;
+    -webkit-font-smoothing:antialiased;
+  }
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+
+  /* the gutter: the paper the text is about to fall off */
+  .gutter{
+    position:fixed;
+    inset:0;
+    pointer-events:none;
+    z-index:2;
+  }
+  .margin{
+    position:absolute;
+    top:0;bottom:0;
+    width:1px;
+    background:linear-gradient(to bottom,
+      transparent 0%,
+      rgba(242,176,74,.10) 12%,
+      rgba(242,176,74,.22) 50%,
+      rgba(242,176,74,.10) 88%,
+      transparent 100%);
+    opacity:0;
+    transition:opacity .5s ease;
+  }
+  .margin.left{left:var(--mr);}
+  .margin.right{right:var(--mr);}
+  .gutter.held .margin{opacity:1;}
+
+  /* the live paragraph */
+  .live{
+    position:fixed;
+    z-index:3;
+    pointer-events:none;
+    font-size:clamp(20px,2.5vw,34px);
+    line-height:1.42;
+    letter-spacing:.005em;
+    color:var(--cream);
+    text-shadow:0 0 26px rgba(232,100,63,.18);
+    opacity:0;
+    transition:opacity .45s ease;
+    will-change:transform;
+  }
+  .live.on{opacity:1}
+  .live b{font-weight:normal;color:var(--amber)}
+  .live .ghost{color:rgba(245,230,200,.16)}
+
+  /* the falling column */
+  .fall{
+    position:fixed;
+    z-index:4;
+    pointer-events:none;
+    inset:0;
+    overflow:hidden;
+  }
+  .word{
+    position:absolute;
+    top:0;left:0;
+    white-space:nowrap;
+    font-size:clamp(15px,1.55vw,22px);
+    line-height:1;
+    will-change:transform,opacity;
+    letter-spacing:.01em;
+  }
+  .word.seam{
+    color:var(--amber);
+    text-shadow:0 0 14px rgba(255,217,138,.55);
+  }
+  .word.burning{
+    color:var(--gold);
+    text-shadow:0 0 18px rgba(242,176,74,.5);
+  }
+
+  /* instruments */
+  .hud{
+    position:fixed;
+    z-index:5;
+    pointer-events:none;
+    font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+    font-size:10.5px;
+    letter-spacing:.19em;
+    text-transform:lowercase;
+    color:rgba(245,230,200,.44);
+  }
+  .hud.tl{top:22px;left:22px}
+  .hud.tr{top:22px;right:22px;text-align:right}
+  .hud.bl{bottom:22px;left:22px;line-height:1.75}
+  .hud.br{bottom:22px;right:22px;text-align:right;line-height:1.75}
+  .hud .v{color:rgba(255,217,138,.86)}
+  .hud .n{color:rgba(232,100,63,.72)}
+  .title{
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,serif;
+    font-size:12px;
+    letter-spacing:.46em;
+    text-transform:uppercase;
+    color:rgba(255,217,138,.5);
+  }
+  .meter{
+    position:relative;
+    display:inline-block;
+    width:82px;height:2px;
+    background:rgba(245,230,200,.12);
+    vertical-align:middle;
+    margin-left:8px;
+  }
+  .meter i{
+    position:absolute;left:0;top:0;height:100%;
+    width:0%;
+    background:linear-gradient(90deg,var(--coral),var(--gold));
+  }
+  .hint{
+    position:fixed;
+    z-index:5;
+    pointer-events:none;
+    bottom:22px;left:50%;
+    transform:translateX(-50%);
+    font-family:"SF Mono",ui-monospace,Menlo,monospace;
+    font-size:10px;
+    letter-spacing:.24em;
+    text-transform:uppercase;
+    color:rgba(245,230,200,.34);
+    transition:opacity 1.8s ease;
+    white-space:nowrap;
+  }
+  .hint.gone{opacity:0}
+  .cursor{
+    position:fixed;
+    z-index:6;
+    width:7px;height:7px;
+    margin:-3.5px 0 0 -3.5px;
+    border-radius:50%;
+    background:var(--amber);
+    box-shadow:0 0 12px rgba(255,217,138,.7);
+    pointer-events:none;
+    mix-blend-mode:screen;
+    will-change:transform;
+  }
+  @media (max-width:700px){
+    .hud{font-size:9px;letter-spacing:.12em}
+    .hud.tl,.hud.tr{top:14px}
+    .hud.tl{left:14px}.hud.tr{right:14px}
+    .hud.bl,.hud.br{bottom:14px}
+    .hud.bl{left:14px}.hud.br{right:14px}
+    .hint{font-size:8.5px;letter-spacing:.14em;bottom:54px}
+  }
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+
+<div class="gutter" id="gutter">
+  <div class="margin left"></div>
+  <div class="margin right"></div>
+</div>
+
+<div class="live" id="live"></div>
+<div class="fall" id="fall"></div>
+
+<div class="hud tl">
+  <div class="title">cutoff</div>
+</div>
+
+<div class="hud tr">
+  <div>hold to set the measure</div>
+  <div class="v" id="measure">28 <span style="opacity:.5">ch</span></div>
+</div>
+
+<div class="hud bl">
+  <div>overrun <span class="v" id="overrun">0</span></div>
+  <div>fit <span class="v" id="fit">100%</span></div>
+  <div>seams <span class="v" id="seams">0</span><span class="meter"><i id="seamBar"></i></span></div>
+</div>
+
+<div class="hud br">
+  <div id="state" class="v">setting</div>
+  <div id="walk">line 001</div>
+</div>
+
+<div class="hint" id="hint">move to pour words · hold to narrow the measure · release to let go</div>
+
+<div class="cursor" id="cur"></div>
+
+<script>
+(function(){
+"use strict";
+
+/* ───────────────────────────────────────────────────────────────
+   CUTOFF — a typesetting piece.
+   A paragraph flows into a measure you control. Words too wide to
+   fit are pushed to the next line; words that cannot fit in ANY
+   measure are set at the margin and overrun it. The margins are the
+   only thing you can change, and every line end is a place a text
+   has to decide where it stops being itself.
+   ─────────────────────────────────────────────────────────────── */
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d', {alpha:true});
+const liveEl = document.getElementById('live');
+const fallEl = document.getElementById('fall');
+const cursorEl = document.getElementById('cur');
+const gutterEl = document.getElementById('gutter');
+const hintEl = document.getElementById('hint');
+const elMeasure = document.getElementById('measure');
+const elOverrun = document.getElementById('overrun');
+const elFit = document.getElementById('fit');
+const elSeams = document.getElementById('seams');
+const elSeamBar = document.getElementById('seamBar');
+const elState = document.getElementById('state');
+const elWalk = document.getElementById('walk');
+
+const DPR = Math.min(window.devicePixelRatio || 1, 2);
+let W = window.innerWidth, H = window.innerHeight;
+
+function resize(){
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  layoutLive();
+}
+window.addEventListener('resize', resize);
+
+/* ── the text ─────────────────────────────────────────────────── */
+
+const PARAGRAPHS = [
+  "Every line of type is a decision about where thought stops. We call it a measure but it is really a promise: this much, and no further. The rest waits on the shelf below, patient, unrendered, still believing it will be read.",
+  "A widow is a single word left alone at the end of a paragraph. Compositors hate her because she looks abandoned. She is not abandoned. She is the last thing that survived the column, and she is holding the entire paragraph open with her small, unfillable weight.",
+  "In hot metal the line was cast whole and thrown away whole. In pixels nothing is ever thrown away; it is only pushed below the fold, where it keeps its shape and forgets it was ever printed. The gutter is not empty. It is where the unsaid goes to wait.",
+  "There is a width at which a sentence stops being a sentence and becomes a column of fragments. Nobody numbers it. You find it by narrowing, one character at a time, until the words start falling off the right edge and you have to decide whether to keep going.",
+  "Justified or ragged: the same words, two ethics. One says the edge is sacred and the interior can stretch. The other says the interior is honest and the edge can bleed. Every page you have ever loved was set by someone who held one of those beliefs and could not hold both.",
+  "The break opportunity is almost invisible — a space, a hyphen, a soft return that renders as nothing. It is the most liminal mark in typography: a place where the text is allowed to end without being over, a seam that exists only so something can cross it."
+];
+
+let paraIndex = 0;
+let words = [];          // [{text, w}] measured at live font size
+let lines = [];          // [{words:[], width, overrun}]
+let overrunTotal = 0;
+let fitRatio = 1;
+let seamCount = 0;
+let seamPulse = 0;
+
+/* ── measure text at the live font size ───────────────────────── */
+function liveFontSize(){
+  // mirrors the CSS clamp(20px,2.5vw,34px)
+  return Math.max(20, Math.min(34, W * 0.025));
+}
+let mctx;
+function measureWords(){
+  if(!mctx){
+    const mc = document.createElement('canvas');
+    mctx = mc.getContext('2d');
+  }
+  const fs = liveFontSize();
+  mctx.font = fs + 'px "Iowan Old Style", "Palatino Linotype", Palatino, "Times New Roman", serif';
+  const src = PARAGRAPHS[paraIndex];
+  words = src.split(' ').filter(Boolean).map(t => ({text:t, w: mctx.measureText(t + ' ').width}));
+}
+
+/* ── the live measure, driven by pointer ──────────────────────── */
+let targetCols = 28;        // measured in characters-ish
+let cols = 28;
+let holding = false;
+let holdAmt = 0;            // 0..1
+let pointer = {x: W/2, y: H/2, px: W/2, py: H/2, vx:0, vy:0};
+
+function colsFromPointer(){
+  // pointer x maps to measure; holding compresses it
+  const t = Math.min(1, Math.max(0, pointer.x / W));
+  const base = t;                       // 0..1 across the screen
+  const squeeze = holding ? holdAmt : 0;
+  // narrow measure = holdAmt pulls toward a minimum
+  const minC = 5, maxC = 62;
+  const free = minC + base * (maxC - minC);
+  const held = minC + base * (maxC - minC) * 0.34;
+  return free + (held - free) * squeeze;
+}
+
+/* ── layout the paragraph into lines at current cols ──────────── */
+function layoutLive(){
+  const avail = Math.max(80, (cols / 62) * (W * 0.86));
+  const fs = liveFontSize();
+  const maxW = avail;
+  const out = [];
+  let cur = [];
+  let curW = 0;
+  let orun = 0;
+
+  for(let i=0;i<words.length;i++){
+    const w = words[i];
+    const wordW = w.w - mctx.measureText(' ').width * 0 + 0; // w includes trailing space
+    if(cur.length === 0){
+      // a single word that cannot fit even alone: set it, let it overrun
+      if(wordW - mctx.measureText(' ').width > maxW){
+        out.push({words:[w.text], width:wordW, overrun: wordW - maxW});
+        orun += wordW - maxW;
+      } else {
+        cur.push(w.text); curW = wordW;
+      }
+    } else if(curW + wordW - mctx.measureText(' ').width <= maxW){
+      cur.push(w.text); curW += wordW;
+    } else {
+      out.push({words:cur, width:curW, overrun:0});
+      if(wordW - mctx.measureText(' ').width > maxW){
+        out.push({words:[w.text], width:wordW, overrun:wordW - maxW});
+        orun += wordW - maxW;
+        cur = []; curW = 0;
+      } else {
+        cur = [w.text]; curW = wordW;
+      }
+    }
+  }
+  if(cur.length) out.push({words:cur, width:curW, overrun:0});
+
+  lines = out;
+  overrunTotal = orun;
+
+  // fit = fraction of lines that need no overrun
+  const bad = out.filter(l => l.overrun > 0.5).length;
+  fitRatio = out.length ? 1 - bad / out.length : 1;
+
+  // paint the live paragraph as DOM for crisp text
+  const html = out.map(l => {
+    const txt = l.words.join(' ');
+    if(l.overrun > 0.5) return '<span style="color:#ffd98a">' + escapeHtml(txt) + '</span>';
+    return escapeHtml(txt);
+  }).join('<br>');
+  liveEl.innerHTML = html;
+
+  const left = (W - W * 0.86) / 2 + (W * 0.86 - maxW) / 2;
+  liveEl.style.maxWidth = maxW + 'px';
+  liveEl.style.width = maxW + 'px';
+  liveEl.style.left = '50%';
+  liveEl.style.transform = 'translateX(-50%)';
+  liveEl.style.top = '12vh';
+
+  // margins
+  const mr = Math.max(0, (W - maxW) / 2);
+  gutterEl.style.setProperty('--mr', mr + 'px');
+
+  return maxW;
+}
+
+function escapeHtml(s){
+  return s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+}
+
+/* ── the falling pieces: words that left the column ───────────── */
+const pieces = [];   // {el, x, y, vy, vx, rot, vr, life, kind, text}
+
+function spawnFall(wordText, x, y, kind){
+  const el = document.createElement('div');
+  el.className = 'word' + (kind === 'seam' ? ' seam' : kind === 'burn' ? ' burning' : '');
+  el.textContent = wordText;
+  fallEl.appendChild(el);
+  const p = {
+    el,
+    x, y,
+    vx: (Math.random()-0.5) * 22,
+    vy: 18 + Math.random() * 26,
+    rot: (Math.random()-0.5) * 0.22,
+    vr: (Math.random()-0.5) * 0.02,
+    life: 1,
+    decay: kind === 'seam' ? 0.0022 : 0.0034,
+    kind,
+    text: wordText
+  };
+  pieces.push(p);
+  return p;
+}
+
+function drawPieces(dt){
+  for(let i=pieces.length-1;i>=0;i--){
+    const p = pieces[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 8 * dt;          // gentle gravity, like paper
+    p.vx *= (1 - 0.25 * dt);
+    p.rot += p.vr * dt;
+    p.life -= p.decay * dt * 60 * 0.016;
+
+    if(p.y > H + 80 || p.life <= 0){
+      p.el.remove();
+      pieces.splice(i,1);
+      continue;
+    }
+    // parallax with pointer velocity
+    const px = p.x + pointer.vx * 0.08 * (1 - p.life);
+    p.el.style.transform = `translate3d(${px.toFixed(1)}px,${p.y.toFixed(1)}px,0) rotate(${p.rot.toFixed(3)}rad)`;
+    p.el.style.opacity = Math.max(0, Math.min(1, p.life * 1.4)).toFixed(3);
+    // color cools as it falls
+    if(p.kind === 'plain'){
+      const t = Math.min(1, (p.y / H));
+      const r = Math.round(245 - 80*t), g = Math.round(230 - 140*t), b = Math.round(200 - 150*t);
+      p.el.style.color = `rgb(${r},${g},${b})`;
+    }
+  }
+}
+
+/* ── the ember / break-opportunity dots ───────────────────────── */
+const embers = [];
+function seedEmbers(){
+  embers.length = 0;
+  const n = Math.floor((W * H) / 26000);
+  for(let i=0;i<n;i++){
+    embers.push({
+      x: Math.random()*W,
+      y: Math.random()*H,
+      r: 0.5 + Math.random()*1.4,
+      ph: Math.random()*Math.PI*2,
+      sp: 0.25 + Math.random()*0.7
+    });
+  }
+}
+
+function drawEmbers(t, dt){
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for(const e of embers){
+    const a = 0.10 + 0.16 * (0.5 + 0.5*Math.sin(t*0.0012*e.sp + e.ph));
+    // warmth concentrates near the active margin
+    const mrx = marginX();
+    const d = Math.min(Math.abs(e.x - mrx.left), Math.abs(e.x - mrx.right));
+    const boost = d < 90 ? 1 + (1 - d/90) * 1.6 : 1;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, e.r, 0, Math.PI*2);
+    ctx.fillStyle = `rgba(242,176,74,${(a*boost*0.5).toFixed(3)})`;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function marginX(){
+  const w = parseFloat(liveEl.style.width) || W*0.6;
+  return {left: (W - w)/2, right: (W + w)/2};
+}
+
+/* ── the seam field on canvas: dotted rules + edge heat ──────── */
+function drawSeams(t){
+  const fs = liveFontSize();
+  const lh = fs * 1.42;
+  const top = H * 0.12;
+  const mx = marginX();
+
+  ctx.save();
+
+  // soft glow bleeding out of the two margins
+  const g = ctx.createLinearGradient(mx.left, 0, mx.right, 0);
+  g.addColorStop(0,    'rgba(232,100,63,0.055)');
+  g.addColorStop(0.03, 'rgba(232,100,63,0.02)');
+  g.addColorStop(0.5,  'rgba(0,0,0,0)');
+  g.addColorStop(0.97, 'rgba(232,100,63,0.02)');
+  g.addColorStop(1,    'rgba(232,100,63,0.055)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, top - 20, W, Math.min(H, lines.length * lh + 40));
+
+  // ragged right edge as a live dotted seam
+  ctx.setLineDash([1.5, 5]);
+  ctx.lineWidth = 1;
+  for(let i=0;i<lines.length;i++){
+    const y = top + i*lh + lh*0.62;
+    const lw = Math.min(mx.right - mx.left, lines[i].width);
+    const rx = mx.left + lw;
+    const over = lines[i].overrun > 0.5;
+    const pulse = over ? (0.42 + 0.34*Math.sin(t*0.004 + i)) : (0.10 + 0.05*Math.sin(t*0.0009 + i));
+    ctx.strokeStyle = over
+      ? `rgba(255,217,138,${pulse.toFixed(3)})`
+      : `rgba(245,230,200,${pulse.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(mx.left, y);
+    ctx.lineTo(rx + (over ? 46 : 14), y);
+    ctx.stroke();
+
+    // the break-opportunity tick: a tiny hook where the line ends
+    ctx.setLineDash([]);
+    ctx.strokeStyle = over ? 'rgba(255,217,138,.5)' : 'rgba(245,230,200,.16)';
+    ctx.beginPath();
+    ctx.moveTo(rx + (over?46:14), y - 3);
+    ctx.lineTo(rx + (over?46:14), y + 3);
+    ctx.stroke();
+    ctx.setLineDash([1.5,5]);
+  }
+  ctx.setLineDash([]);
+
+  // seam pulse rings fired on a re-break
+  if(seamPulse > 0){
+    const mx2 = marginX();
+    for(const side of [mx2.right]){
+      for(let k=0;k<2;k++){
+        const r = (1 - seamPulse) * 130 + k*34;
+        ctx.beginPath();
+        ctx.arc(side, H*0.42, r, -Math.PI*0.5, Math.PI*0.5);
+        ctx.strokeStyle = `rgba(255,217,138,${(seamPulse*0.30/(k+1)).toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    }
+    seamPulse -= 0.022;
+    if(seamPulse < 0) seamPulse = 0;
+  }
+  ctx.restore();
+}
+
+/* ── the paragraph walk: slowly advance while nothing is happening ── */
+let walkTimer = 0;
+function advanceParagraph(){
+  paraIndex = (paraIndex + 1) % PARAGRAPHS.length;
+  measureWords();
+  layoutLive();
+  liveEl.classList.remove('on');
+  setTimeout(() => liveEl.classList.add('on'), 700);
+  elWalk.textContent = 'para ' + String(paraIndex+1).padStart(3,'0');
+}
+
+/* ── pointer ──────────────────────────────────────────────────── */
+function pointerMove(e){
+  const p = e.touches ? e.touches[0] : e;
+  pointer.px = pointer.x; pointer.py = pointer.y;
+  pointer.x = p.clientX; pointer.y = p.clientY;
+  pointer.vx = pointer.x - pointer.px;
+  pointer.vy = pointer.y - pointer.py;
+  cursorEl.style.transform = `translate3d(${pointer.x}px,${pointer.y}px,0)`;
+  hintEl.classList.add('gone');
+  walkTimer = 0;
+}
+window.addEventListener('pointermove', pointerMove, {passive:true});
+
+function pointerDown(){
+  holding = true;
+  gutterEl.classList.add('held');
+}
+function pointerUp(){
+  if(holding) release();
+}
+window.addEventListener('pointerdown', pointerDown);
+window.addEventListener('pointerup', pointerUp);
+window.addEventListener('pointercancel', pointerUp);
+
+/* release: whatever was displaced by the squeeze comes loose */
+function release(){
+  holding = false;
+  gutterEl.classList.remove('held');
+  // every overrun word now falls
+  let fired = 0;
+  const mx = marginX();
+  for(let i=0;i<lines.length && fired < 4;i++){
+    const l = lines[i];
+    if(l.overrun > 0.5 && l.words.length){
+      const t = l.words[l.words.length-1];
+      spawnFall(t, mx.left + l.width, H*0.12 + i * liveFontSize()*1.42, 'seam');
+      fired++;
+    }
+  }
+}
+
+/* ── main loop ────────────────────────────────────────────────── */
+let last = performance.now();
+let acc = 0;
+let seamCooldown = 0;
+let lastLineSig = '';
+
+function frame(now){
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  acc += dt;
+  walkTimer += dt;
+
+  // hold accumulates
+  holdAmt += ((holding ? 1 : 0) - holdAmt) * Math.min(1, dt * 5.5);
+
+  // ease toward target cols
+  targetCols = colsFromPointer();
+  const prevCols = cols;
+  cols += (targetCols - cols) * Math.min(1, dt * 7);
+
+  // detect a re-break event: the line count changed materially
+  if(Math.abs(cols - prevCols) > 0.02){
+    const lineSig = lines.length + ':' + Math.round(cols);
+    if(lineSig !== lastLineSig){
+      lastLineSig = lineSig;
+      seamCooldown -= dt;
+      if(seamCooldown <= 0){
+        seamCooldown = 0.08;
+        seamPulse = 1;
+        seamCount++;
+        // fling the words that just got displaced
+        if(holding && Math.random() < 0.55){
+          const pool = ['through','whether','column','nothing','becomes','somewhere','thought','colophon','margin','residue','unrendered','the'];
+          const t = pool[Math.floor(Math.random()*pool.length)];
+          const mx = marginX();
+          spawnFall(t, mx.left + (mx.right-mx.left)*Math.random(), H*0.12 + Math.random()*H*0.5, 'plain');
+        }
+      }
+    }
+  }
+
+  if(acc > 0.05){
+    acc = 0;
+    layoutLive();
+    updateHud();
+  }
+
+  // ambient: after 26s of no movement, the paragraph turns
+  if(walkTimer > 26 && !holding){
+    walkTimer = 0;
+    advanceParagraph();
+  }
+
+  ctx.clearRect(0,0,W,H);
+  drawSeams(now);
+  drawEmbers(now, dt);
+  drawPieces(dt);
+
+  pointer.vx *= 0.88;
+  pointer.vy *= 0.88;
+
+  requestAnimationFrame(frame);
+}
+
+let hudAcc = 0;
+function updateHud(){
+  const mx = marginX();
+  const ch = Math.max(3, Math.round((mx.right - mx.left) / (liveFontSize() * 0.5)));
+  elMeasure.innerHTML = ch + ' <span style="opacity:.5">ch</span>';
+  elOverrun.textContent = Math.round(overrunTotal);
+  elFit.textContent = Math.round(fitRatio * 100) + '%';
+  elSeams.textContent = String(seamCount).padStart(3,'0');
+  elSeamBar.style.width = Math.min(100, (seamCount % 100)) + '%';
+
+  let st = 'setting';
+  if(holding && holdAmt > 0.7) st = 'squeezing';
+  else if(holding) st = 'narrowing';
+  else if(fitRatio < 0.7) st = 'overrun';
+  else if(fitRatio < 0.92) st = 'ragged';
+  elState.textContent = st;
+}
+
+/* keyboard: R reseeds, space cycles paragraph */
+window.addEventListener('keydown', (e) => {
+  if(e.key === 'r' || e.key === 'R'){
+    paraIndex = Math.floor(Math.random()*PARAGRAPHS.length);
+    measureWords(); layoutLive();
+    for(const p of pieces) p.el.remove();
+    pieces.length = 0;
+    seamCount = 0;
+    seedEmbers();
+  }
+  if(e.key === ' '){
+    e.preventDefault();
+    advanceParagraph();
+  }
+});
+
+/* boot */
+resize();
+seedEmbers();
+measureWords();
+layoutLive();
+setTimeout(() => liveEl.classList.add('on'), 600);
+setTimeout(() => hintEl.classList.add('gone'), 14000);
+requestAnimationFrame(frame);
+window.addEventListener('resize', () => { measureWords(); layoutLive(); seedEmbers(); });
+
+})();
+</script>
+</body>
+</html>
