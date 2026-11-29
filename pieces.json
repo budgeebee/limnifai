@@ -398,5 +398,9 @@
   {
     "file": "cutoff.html",
     "title": "Cutoff"
+  },
+  {
+    "file": "bisect.html",
+    "title": "Bisect"
   }
 ]

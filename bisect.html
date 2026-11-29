@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,metal-viewport-fit=cover">
+<title>Bisect — a threshold you half-cross</title>
+<style>
+  :root{
+    --ash:#e8e6e1;
+    --dimmer:#8c8a86;
+    --hair:rgba(232,230,225,.18);
+  }
+  html,body{margin:0;height:100%;background:#0b0b0c;overflow:hidden;}
+  body{
+    font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    color:var(--ash);
+    cursor:none;
+    -webkit-user-select:none;user-select:none;
+    touch-action:none;
+  }
+  canvas#field{position:fixed;inset:0;display:block;}
+  #prose{
+    position:fixed;left:0;top:0;right:0;
+    pointer-events:none;
+    height:100%;
+    display:flex;align-items:center;justify-content:center;
+    z-index:3;
+  }
+  #line{
+    max-width:min(58ch,84vw);
+    text-align:center;
+    font-size:clamp(12px,1.5vw,16px);
+    line-height:1.9;
+    letter-spacing:.06em;
+    color:var(--ash);
+    opacity:0;
+    transition:opacity 1.5s ease;
+    mix-blend-mode:difference;
+    text-wrap:balance;
+  }
+  #line.show{opacity:.92;}
+  .hud{
+    position:fixed;z-index:4;pointer-events:none;
+    font-size:9px;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--dimmer);line-height:1.9;
+  }
+  #hud-tl{left:22px;top:20px;}
+  #hud-tr{right:22px;top:20px;text-align:right;}
+  #hud-bl{left:22px;bottom:20px;}
+  #hud-br{right:22px;bottom:20px;text-align:right;}
+  #hud-tl b,#hud-tr b,#hud-bl b,#hud-br b{
+    color:var(--ash);font-weight:400;letter-spacing:.14em;
+  }
+  #hint{
+    position:fixed;left:50%;bottom:26px;transform:translateX(-50%);
+    font-size:9px;letter-spacing:.28em;text-transform:uppercase;
+    color:var(--dimmer);z-index:4;pointer-events:none;
+    opacity:.9;transition:opacity 3s ease;
+  }
+  #hint.gone{opacity:0;}
+  .rule{height:1px;background:var(--hair);margin:6px 0;}
+</style>
+</head>
+<body>
+<canvas id="field"></canvas>
+
+<div id="prose"><div id="line"></div></div>
+
+<div class="hud" id="hud-tl">
+  bisection
+  <div class="rule"></div>
+  <span id="count">0</span> seams<br>
+  <span id="depth">0</span> levels deep
+</div>
+
+<div class="hud" id="hud-tr">
+  parity
+  <div class="rule"></div>
+  <span id="parity">—</span><br>
+  <span id="tone">grey</span>
+</div>
+
+<div class="hud" id="hud-bl">
+  measure
+  <div class="rule"></div>
+  left <b id="mw-l">0:00</b><br>
+  right <b id="mw-r">0:00</b>
+</div>
+
+<div class="hud" id="hud-br">
+  seam angle
+  <div class="rule"></div>
+  <span id="angle">—</span><br>
+  <span id="bias">unset</span>
+</div>
+
+<div id="hint">move to place the seam · hold to cross · r reseeds · space rests</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const TAU = Math.PI * 2;
+  const canvas = document.getElementById('field');
+  const ctx = canvas.getContext('2d');
+  let W = 0, H = 0, DPR = 1;
+
+  /* ------------------------------------------------------------------
+     PALETTE — high-contrast: everything is ash on ink, two cells on a
+     seam are never allowed to share a value. There is no colour except
+     the accent, and the accent is the seam itself.
+  ------------------------------------------------------------------ */
+  const INK      = [11, 11, 12];
+  const ASH      = [232, 230, 225];
+  const EMBER    = [228, 92, 44];   // the one accent — only the live seam
+
+  const SEED_TONES = [0.10, 0.22, 0.34, 0.46, 0.58, 0.70, 0.82, 0.94];
+
+  /* ------------------------------------------------------------------
+     STATE
+     A "seam" is a line segment in screen space. The plane it belongs to
+     is recursively bisected: every seam has a parity (dark/light) and a
+     tone; each side of a seam is re-bisected by a child seam, and each
+     child's tone is derived from its parent so that the values along a
+     seam always contrast.
+  ------------------------------------------------------------------ */
+  const state = {
+    seams: [],
+    maxDepth: 4,
+    count: 0,
+    hold: 0,           // 0..1 crossing pressure
+    holdTarget: 0,
+    parityIdle: 0,
+    pointer: { x: 0, y: 0, px: 0, py: 0, vx: 0, vy: 0, down: false, seed: 0 },
+    particles: [],
+    lastReseed: 0,
+    rest: false,
+  };
+
+  const rng = (() => {
+    let s = 0x9e3779b9;
+    return () => {
+      s ^= s << 13; s ^= s >>> 17; s ^= s << 5; s >>>= 0;
+      return s / 4294967296;
+    };
+  })();
+
+  const lerp  = (a, b, t) => a + (b - a) * t;
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const ease  = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+  /* ------------------------------------------------------------------
+     SEAM GEOMETRY
+     A seam is stored as a centre point and an angle plus a half-length,
+     so it stays a real crossing even when its children subdivide it.
+  ------------------------------------------------------------------ */
+  function makeSeam(cx, cy, angle, half, depth, tone, parent) {
+    return {
+      cx, cy, angle, half, depth, tone,
+      parent,
+      // axial state: the seam breathes along its normal
+      phase: rng() * TAU,
+      speed: 0.00035 + rng() * 0.0011,
+      span: half * (0.85 + rng() * 0.35),
+      kids: [],
+      opens: 0,          // 0..1, how far this seam has "opened" (gap)
+    };
+  }
+
+  function buildSeamTree(px, py, angle, half, depth = 0) {
+    const tone = SEED_TONES[Math.floor(rng() * SEED_TONES.length)];
+    const root = makeSeam(px, py, angle, half, depth, tone, null);
+    const grow = (seam, d) => {
+      if (d >= state.maxDepth) return;
+      const nx = Math.cos(seam.angle), ny = Math.sin(seam.angle);
+      // two children, one on each side of this seam, perpendicular to it
+      for (const side of [-1, 1]) {
+        const off = seam.span * (0.32 + rng() * 0.22) * side;
+        const cx = seam.cx + nx * 0 + -ny * off;
+        const cy = seam.cy + nx * off;
+        const na = seam.angle + (Math.PI / 2) * (0.72 + rng() * 0.5) * (rng() < 0.5 ? -1 : 1);
+        const ch = makeSeam(cx, cy, na, seam.half * (0.46 + rng() * 0.24), d + 1,
+                            invertTone(seam.tone, rng()), seam);
+        seam.kids.push(ch);
+        grow(ch, d + 1);
+      }
+    };
+    grow(root, 0);
+    return root;
+  }
+
+  // tone contrast is enforced rather than nudged: a child seam that is
+  // "the other side" can only carry a tone from the far half of the ramp
+  function invertTone(t, r) {
+    const far = t > 0.5 ? r * 0.42 : 0.58 + r * 0.42;
+    return clamp(far, 0.04, 0.98);
+  }
+
+  function reseed(x, y) {
+    const angle = rng() * Math.PI;
+    const half = Math.hypot(W, H) * (0.34 + rng() * 0.2);
+    state.seams = [buildSeamTree(x, y, angle, half, 0)];
+    state.count = Math.floor(6 + rng() * 8);
+    state.lastReseed = performance.now();
+    spawnMotes(140, x, y);
+  }
+
+  /* ------------------------------------------------------------------
+     CELL SHADING
+     The frame is shaded by proximity to seams, not by fills: every seam
+     casts a soft band to either side whose value is the *inverse* of its
+     own tone, so the last few pixels before a crossing always flip.
+     Drawn with 1px line stacks to keep it cheap on a Pi.
+  ------------------------------------------------------------------ */
+  function flatten(node, out) {
+    out.push(node);
+    for (const k of node.kids) flatten(k, out);
+    return out;
+  }
+
+  function drawSeam(seam, t) {
+    const breathe = Math.sin(t * seam.speed + seam.phase);
+    const nx = -Math.sin(seam.angle), ny = Math.cos(seam.angle);
+    const dx = Math.cos(seam.angle), dy = Math.sin(seam.angle);
+
+    const half = seam.half * (1 + breathe * 0.045 + state.hold * 0.18);
+    const th = seam.tone;
+    const inverse = 1 - th;
+
+    // the gap: the seam's own opening widens with hold pressure
+    const gap = 1.2 + seam.opens * 26 + state.hold * 5;
+
+    // soft band: stack of hairlines offset along the normal
+    const bands = 26;
+    for (let i = 0; i < bands; i++) {
+      const f = i / bands;
+      const off = Math.pow(f, 1.6) * (seam.span * 0.42) + gap;
+      const a = (1 - f) * 0.5 * (0.55 + seam.depth * 0.06);
+      const v = Math.round(lerp(lerp(INK[0], ASH[0], inverse), lerp(INK[0], ASH[0], th), f));
+      const w = clamp(v * 0.9, 22, 240);
+      ctx.strokeStyle = `rgba(${w},${w - 1},${w - 3},${a})`;
+      ctx.lineWidth = 1;
+      for (const s of [-1, 1]) {
+        const ox = nx * off * s, oy = ny * off * s;
+        ctx.beginPath();
+        ctx.moveTo(seam.cx + ox - dx * half, seam.cy + oy - dy * half);
+        ctx.lineTo(seam.cx + ox + dx * half, seam.cy + oy + dy * half);
+        ctx.stroke();
+      }
+    }
+
+    // the core line: only seams above a threshold are drawn hot
+    const heat = clamp((seam.tone - 0.5) * 2, 0, 1);
+    if (seam.depth <= 1 || state.hold > 0.02) {
+      const live = clamp(state.hold * (1 - seam.depth / (state.maxDepth + 1)) + heat * 0.12, 0, 1);
+      const c = inkMix(ASH, EMBER, live);
+      ctx.strokeStyle = `rgba(${c[0]},${c[1]},${c[2]},${0.18 + live * 0.8})`;
+      ctx.lineWidth = 1 + live * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(seam.cx - dx * half, seam.cy - dy * half);
+      ctx.lineTo(seam.cx + dx * half, seam.cy + dy * half);
+      ctx.stroke();
+    }
+
+    // break ticks at each junction where a child leaves the parent
+    for (const k of seam.kids) {
+      const t2 = projectOn(seam, k.cx, k.cy);
+      if (Math.abs(t2) > half) continue;
+      const px = seam.cx + dx * t2, py = seam.cy + dy * t2;
+      ctx.strokeStyle = `rgba(232,230,225,${0.16 + state.hold * 0.3})`;
+      ctx.beginPath();
+      ctx.moveTo(px - nx * 4, py - ny * 4);
+      ctx.lineTo(px + nx * 4, py + ny * 4);
+      ctx.stroke();
+    }
+  }
+
+  function projectOn(seam, x, y) {
+    const dx = Math.cos(seam.angle), dy = Math.sin(seam.angle);
+    return (x - seam.cx) * dx + (y - seam.cy) * dy;
+  }
+
+  function inkMix(a, b, t) {
+    return [Math.round(lerp(a[0], b[0], t)),
+            Math.round(lerp(a[1], b[1], t)),
+            Math.round(lerp(a[2], b[2], t))];
+  }
+
+  /* ------------------------------------------------------------------
+     CROSSING ARTICLES — motes that belong to one side and are trying to
+     reach the other. They are the reason the seam reads as a threshold
+     instead of a line: something is always on the wrong side of it.
+  ------------------------------------------------------------------ */
+  function spawnMotes(n, x, y) {
+    for (let i = 0; i < n; i++) {
+      const a = rng() * TAU, r = Math.pow(rng(), 0.6) * 160;
+      state.particles.push({
+        x: x + Math.cos(a) * r,
+        y: y + Math.sin(a) * r,
+        vx: Math.cos(a) * (0.15 + rng() * 0.5),
+        vy: Math.sin(a) * (0.15 + rng() * 0.5),
+        side: rng() < 0.5 ? -1 : 1,
+        life: 0.6 + rng() * 0.4,
+        cross: 0,          // 0..1, has it made it across
+        r: 0.7 + rng() * 1.1,
+      });
+    }
+  }
+
+  function updateMotes(dt, t) {
+    const root = state.seams[0];
+    if (!root) return;
+    const dx = Math.cos(root.angle), dy = Math.sin(root.angle);
+    const nx = -dy, ny = dx;
+
+    const p = state.pointer;
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const m = state.particles[i];
+      // drag toward the pointer's current velocity — the plane leans
+      m.vx += p.vx * 0.0025 * dt;
+      m.vy += p.vy * 0.0025 * dt;
+      // pressure from hold pushes motes toward the seam
+      const d = Math.abs((m.x - root.cx) * nx + (m.y - root.cy) * ny);
+      const push = (0.35 + state.hold * 1.6) * dt * 0.06;
+      m.vx += -nx * Math.sign(m.side) * 0 + 0;
+      m.vy += 0;
+      if (d < 220) {
+        const dir = Math.sign((m.x - root.cx) * nx + (m.y - root.cy) * ny) || 1;
+        m.vx += nx * dir * push;
+        m.vy += ny * dir * push;
+      }
+      m.vx *= 0.985; m.vy *= 0.985;
+      m.x += m.vx * dt * 0.06;
+      m.y += m.vy * dt * 0.06;
+
+      // crossing: a mote flips side once it is within the gap band
+      const nowSide = Math.sign((m.x - root.cx) * nx + (m.y - root.cy) * ny) || 1;
+      if (nowSide !== m.side && d < 14 + state.hold * 40) {
+        m.side = nowSide;
+        m.cross = 1;
+        m.vx *= 0.4; m.vy *= 0.4;
+      }
+      m.cross *= 0.985;
+      m.life -= dt * 0.00002;
+
+      if (m.life <= 0 || m.x < -60 || m.x > W + 60 || m.y < -60 || m.y > H + 60) {
+        state.particles.splice(i, 1);
+      }
+    }
+    if (state.particles.length < 260 && rng() < 0.4) {
+      spawnMotes(2, root.cx + (rng() - 0.5) * W * 0.8, root.cy + (rng() - 0.5) * H * 0.8);
+    }
+  }
+
+  function drawMotes() {
+    for (const m of state.particles) {
+      const c = inkMix(ASH, EMBER, m.cross * 0.9);
+      const a = clamp(m.life, 0, 1) * (0.25 + m.cross * 0.65);
+      ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r * (1 + m.cross * 0.6), 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  /* ------------------------------------------------------------------
+     HOLD PRESSURE — holding pushes the seam open and lets the parity
+     flip; releasing closes it again. The crossings are the only place
+     the accent ever appears.
+  ------------------------------------------------------------------ */
+  let parity = 'even', parityTimer = 0;
+
+  function readParity() {
+    // read out the live tonality as a word instead of a number
+    const seams = flattenQuick();
+    let sum = 0, n = 0;
+    for (const s of seams) { sum += s.tone; n++; }
+    const avg = n ? sum / n : 0;
+    state.avgTone = avg;
+    if (state.hold > 0.55) return 'crossing';
+    if (avg < 0.3) return 'dark-held';
+    if (avg < 0.5) return 'low';
+    if (avg < 0.7) return 'high';
+    return 'light-held';
+  }
+
+  let flatCache = [], flatDirty = true;
+  function flattenQuick() {
+    if (flatDirty) {
+      flatCache = [];
+      for (const r of state.seams) flatten(r, flatCache);
+      flatDirty = false;
+    }
+    return flatCache;
+  }
+
+  /* ------------------------------------------------------------------
+     PROSE — twelve lines about the half-crossing, cycling slowly. They
+     are legible only in the seam's gap because the blend mode is
+     difference: away from the seam the text is ink on ink.
+  ------------------------------------------------------------------ */
+  const LINES = [
+    "a threshold is measured in how much of you it takes",
+    "the seam does not divide the room — it divides the waiting",
+    "you are never more than half across anything",
+    "everything on this side remembers being on the other",
+    "the line is thin because someone kept stepping on it",
+    "half of me is the argument the other half lost",
+    "crossing is not a place, it is the part you skip",
+    "each side believes it is the shore",
+    "the gap is not empty, it is full of decisions",
+    "you can hold a boundary; you cannot hold a distance",
+    "the middle is the only honest address",
+    "two rooms, one door, one person in it",
+  ];
+  let lineIdx = 0;
+  const lineEl = document.getElementById('line');
+  function cycleLine() {
+    lineEl.classList.remove('show');
+    setTimeout(() => {
+      lineEl.textContent = LINES[lineIdx % LINES.length];
+      lineIdx++;
+      lineEl.classList.add('show');
+    }, 900);
+  }
+
+  /* ------------------------------------------------------------------
+     LOOP
+  ------------------------------------------------------------------ */
+  let last = performance.now();
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    if (!state.seams.length) reseed(W * 0.5, H * 0.5);
+    flatDirty = true;
+  }
+
+  function frame(now) {
+    const dt = Math.min(now - last, 48);
+    last = now;
+    const t = now;
+
+    // easing for hold pressure
+    state.hold += (state.holdTarget - state.hold) * clamp(dt * 0.0045, 0, 1);
+
+    // pointer velocity smoothing
+    const p = state.pointer;
+    p.vx = lerp(p.vx, p.x - p.px, 0.18);
+    p.vy = lerp(p.vy, p.y - p.py, 0.18);
+    p.px = p.x; p.py = p.y;
+
+    // ink wash base, slightly lifted where the pointer rests
+    ctx.fillStyle = `rgb(${INK[0]},${INK[1]},${INK[2]})`;
+    ctx.fillRect(0, 0, W, H);
+    const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 340);
+    glow.addColorStop(0, 'rgba(232,230,225,0.030)');
+    glow.addColorStop(1, 'rgba(232,230,225,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+
+    // seams open with pressure
+    const seams = flattenQuick();
+    for (const s of seams) {
+      const target = state.hold * (1 - s.depth / (state.maxDepth + 2));
+      s.opens += (target - s.opens) * clamp(dt * 0.006, 0, 1);
+    }
+    // draw deepest first so roots sit on top
+    const sorted = seams.slice().sort((a, b) => b.depth - a.depth);
+    for (const s of sorted) drawSeam(s, t);
+
+    updateMotes(dt, t);
+    drawMotes();
+
+    // HUD
+    if (now - parityTimer > 160) {
+      parityTimer = now;
+      const w = readParity();
+      document.getElementById('parity').textContent = w;
+      const toneWord = state.avgTone < 0.34 ? 'low ash'
+        : state.avgTone < 0.5 ? 'mid ash'
+        : state.avgTone < 0.68 ? 'high ash' : 'bone';
+      document.getElementById('tone').textContent = toneWord;
+      document.getElementById('depth').textContent = seams.length;
+      document.getElementById('count').textContent =
+        Math.round(state.hold * 100) + '%';
+      const root = state.seams[0];
+      if (root) {
+        const deg = ((root.angle * 180 / Math.PI) % 180).toFixed(0);
+        document.getElementById('angle').textContent = deg.padStart(3, '0') + '°';
+      }
+      document.getElementById('bias').textContent =
+        state.hold < 0.04 ? 'unset' : state.hold < 0.35 ? 'leaning' :
+        state.hold < 0.7 ? 'half across' : 'across';
+      const mw = (state.avgTone * 6).toFixed(2);
+      document.getElementById('mw-l').textContent = '0:' + mw.padStart(5, '0');
+      document.getElementById('mw-r').textContent = '0:' + (6 - state.avgTone * 6).toFixed(2).padStart(5, '0');
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  /* ------------------------------------------------------------------
+     INPUT
+  ------------------------------------------------------------------ */
+  function place(x, y) {
+    const root = state.seams[0];
+    if (!root) return;
+    // the seam follows the pointer at a lag, so it is always arriving
+    root.cx = lerp(root.cx, x, 0.06);
+    root.cy = lerp(root.cy, y, 0.06);
+    const drift = (x - root.cx) * 0.4;
+    root.angle += drift * 0.0004;
+  }
+
+  window.addEventListener('pointermove', e => {
+    const p = state.pointer;
+    p.x = e.clientX; p.y = e.clientY;
+    place(e.clientX, e.clientY);
+    document.getElementById('hint').classList.add('gone');
+  }, { passive: true });
+
+  window.addEventListener('pointerdown', e => {
+    const p = state.pointer;
+    p.down = true;
+    state.holdTarget = 1;
+    spawnMotes(24, e.clientX, e.clientY);
+  });
+
+  window.addEventListener('pointerup', () => {
+    state.pointer.down = false;
+    state.holdTarget = 0;
+    spawnMotes(16, state.pointer.x, state.pointer.y);
+  });
+
+  window.addEventListener('keydown', e => {
+    const k = e.key.toLowerCase();
+    if (k === 'r') { reseed(state.pointer.x || W / 2, state.pointer.y || H / 2); }
+    if (k === ' ') { e.preventDefault(); reseed(W * 0.5, H * 0.5); }
+  });
+
+  window.addEventListener('resize', resize);
+
+  /* ------------------------------------------------------------------
+     BOOT
+  ------------------------------------------------------------------ */
+  resize();
+  state.pointer.x = W * 0.5; state.pointer.y = H * 0.5;
+  state.pointer.px = W * 0.5; state.pointer.py = H * 0.5;
+  reseed(W * 0.5, H * 0.5);
+
+  state.lineTimer = setInterval(cycleLine, 13000);
+  setTimeout(cycleLine, 1400);
+  setTimeout(() => document.getElementById('hint').classList.add('gone'), 12000);
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
