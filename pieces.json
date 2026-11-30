@@ -402,5 +402,9 @@
   {
     "file": "bisect.html",
     "title": "Bisect"
+  },
+  {
+    "file": "beat.html",
+    "title": "Beat"
   }
 ]
