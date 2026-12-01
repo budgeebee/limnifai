@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crown — the standing wave before the break</title>
+<style>
+  :root{
+    --void:#070509;
+    --burgundy:#1a0a0c;
+    --coral:#e8643f;
+    --orange:#f2803a;
+    --gold:#f2b04a;
+    --amber:#ffd98a;
+    --cream:#f5e6c8;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--void);overflow:hidden;
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;color:var(--cream)}
+  #stage{position:fixed;inset:0}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+
+  .chrome{position:fixed;z-index:6;pointer-events:none;letter-spacing:.18em;
+    text-transform:uppercase;font-size:9.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    color:rgba(245,230,200,.42);line-height:1.9}
+  .chrome b{color:rgba(255,217,138,.78);font-weight:400}
+  .tl{top:18px;left:20px}
+  .tr{top:18px;right:20px;text-align:right}
+  .bl{bottom:18px;left:20px}
+  .br{bottom:18px;right:20px;text-align:right}
+
+  #meter{display:flex;gap:3px;margin-top:6px}
+  #meter i{display:block;width:9px;height:3px;background:rgba(245,230,200,.12)}
+  #meter i.on{background:var(--amber)}
+
+  #prose{position:fixed;left:50%;bottom:13vh;transform:translateX(-50%);
+    width:min(620px,78vw);text-align:center;z-index:5;pointer-events:none;
+    font-size:clamp(13px,1.5vw,17px);line-height:1.85;letter-spacing:.02em;
+    color:rgba(245,230,200,.62);transition:opacity 1.1s ease;font-style:italic}
+  #prose span{display:block;opacity:0;animation:lineIn 1.2s forwards}
+  #prose span:nth-child(2){animation-delay:.5s}
+  @keyframes lineIn{to{opacity:1}}
+
+  #title{position:fixed;left:50%;top:9vh;transform:translateX(-50%);z-index:5;
+    pointer-events:none;text-align:center;opacity:.85}
+  #title h1{margin:0;font-size:clamp(15px,1.6vw,20px);font-weight:400;
+    letter-spacing:.52em;text-transform:lowercase;color:rgba(245,230,200,.5);
+    text-indent:.52em}
+  #title p{margin:.55em 0 0;font-size:9px;letter-spacing:.32em;text-transform:uppercase;
+    color:rgba(242,176,74,.42);font-family:ui-monospace,monospace}
+
+  #state{position:fixed;left:50%;top:calc(9vh + 62px);transform:translateX(-50%);
+    z-index:5;pointer-events:none;font-family:ui-monospace,monospace;font-size:10px;
+    letter-spacing:.26em;text-transform:uppercase;color:rgba(255,217,138,.55)}
+
+  #hint{position:fixed;left:50%;bottom:6vh;transform:translateX(-50%);z-index:5;
+    pointer-events:none;font-family:ui-monospace,monospace;font-size:9px;letter-spacing:.2em;
+    text-transform:uppercase;color:rgba(245,230,200,.24);transition:opacity 2s ease}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="field"></canvas>
+  <canvas id="over"></canvas>
+</div>
+
+<div class="chrome tl">
+  CROWN<br>
+  a standing wave observed<br>
+  in one location
+</div>
+<div class="chrome tr">
+  <span id="clk">--:--:--</span><br>
+  <span id="frame">frame --</span>
+</div>
+<div class="chrome bl">
+  crest height<br>
+  <b id="h">0.000</b> λ<br>
+  distance past the break<br>
+  <b id="past">0.000</b>
+</div>
+<div class="chrome br">
+  crossing the seam<br>
+  <b id="seam">not yet</b>
+  <div id="meter"></div>
+</div>
+
+<div id="title"><h1>crown</h1><p>the wave that never reaches the shore</p></div>
+<div id="state">still water</div>
+
+<div id="prose"></div>
+<div id="hint">move to drag the wave · hold to close the gate · click to let it go</div>
+
+<script>
+(() => {
+'use strict';
+
+const PAL = {
+  void:'#070509', burgundy:'#1a0a0c', burgundy2:'#2b0d0e',
+  coral:'#e8643f', orange:'#f2803a', gold:'#f2b04a',
+  amber:'#ffd98a', cream:'#f5e6c8'
+};
+
+const field = document.getElementById('field');
+const over  = document.getElementById('over');
+const fx = field.getContext('2d');
+const ox = over.getContext('2d');
+
+let W = 0, H = 0, DPR = 1;
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  for (const c of [field, over]){
+    c.width  = Math.floor(W * DPR);
+    c.height = Math.floor(H * DPR);
+  }
+  fx.setTransform(DPR,0,0,DPR,0,0);
+  ox.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+/* ---------- state ---------- */
+
+const S = {
+  t: 0,
+  ampTarget: 0.06,     // normalized crest height
+  amp: 0.06,
+  gate: 0,             // 0 open .. 1 pressed shut
+  gateTarget: 0,
+  mx: 0.5, my: 0.5,
+  smx: 0.5, smy: 0.5,
+  phase: 0,
+  released: 0,         // seconds since last release
+  peak: 0,
+  crossings: 0,
+  seamCrossed: 0,
+  broke: false,
+  particles: [],
+  seed: Math.random() * 1000
+};
+
+const meterEl = document.getElementById('meter');
+for (let i = 0; i < 22; i++) meterEl.appendChild(document.createElement('i'));
+const meterBars = [...meterEl.querySelectorAll('i')];
+
+const clockEl = document.getElementById('clk');
+const frameEl = document.getElementById('frame');
+const hEl = document.getElementById('h');
+const pastEl = document.getElementById('past');
+const seamEl = document.getElementById('seam');
+const stateEl = document.getElementById('state');
+
+/* ---------- pointer ---------- */
+
+function pointerMove(e){
+  const p = e.touches ? e.touches[0] : e;
+  S.mx = p.clientX / W;
+  S.my = p.clientY / H;
+}
+window.addEventListener('mousemove', pointerMove, {passive:true});
+window.addEventListener('touchmove', pointerMove, {passive:true});
+
+function down(e){ S.gateTarget = 1; }
+function up(e){
+  if (S.gateTarget === 1) { fireRelease(); }
+  S.gateTarget = 0;
+}
+window.addEventListener('mousedown', down);
+window.addEventListener('touchstart', down, {passive:true});
+window.addEventListener('mouseup', up);
+window.addEventListener('touchend', up, {passive:true});
+
+function fireRelease(){
+  S.released = 0;
+  S.broke = true;
+  const crestY = crestScreenY();
+  // motes peel off the crown at the moment of breaking
+  for (let i = 0; i < 34; i++){
+    S.particles.push({
+      x: W * (0.5 + (Math.random()-0.5) * 0.9),
+      y: crestY + (Math.random()-0.5) * 26,
+      vx: (Math.random()-0.5) * 2.4,
+      vy: -Math.random() * 2.6 - 0.4,
+      life: 1, size: 0.6 + Math.random() * 1.9,
+      hot: Math.random() < 0.28
+    });
+  }
+  S.crossings = 0;
+  S.seamCrossed = 0;
+}
+
+let keyHeld = false;
+
+/* ---------- geometry ---------- */
+
+// the wave is a standing wave: two travelling components superposed.
+// its crest sits at a screening line whose height is its subject.
+function waveHeight(xn, t){
+  const k = 2.15 + S.smx * 1.6;                 // spatial frequency, pointer-steered
+  const w = 0.62 + S.smy * 0.55;                // temporal frequency
+  const stand = Math.cos(k * xn * Math.PI * 2 + S.phase) *
+                Math.cos(w * t * 0.9 + S.phase * 0.4);
+  const env = Math.pow(Math.max(0, Math.cos((xn - 0.5) * Math.PI * 0.92)), 1.35);
+  const ripple = Math.sin(xn * 41 + t * 1.7) * 0.012;
+  return stand * env + ripple;
+}
+
+function crestScreenY(){
+  const base = H * (0.575 - S.amp * 0.5);
+  return base;
+}
+
+/* ---------- rendering ---------- */
+
+function drawSky(){
+  // burgundy night graded toward black at the top
+  const g = fx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, PAL.void);
+  g.addColorStop(0.42, '#0d0609');
+  g.addColorStop(0.78, PAL.burgundy);
+  g.addColorStop(1, '#12070a');
+  fx.fillStyle = g;
+  fx.fillRect(0, 0, W, H);
+
+  // a further band behind the gate: the break-line's shadow
+  const gate = S.gate;
+  if (gate > 0.01){
+    const gy = crestScreenY();
+    const gg = fx.createLinearGradient(0, gy - 120, 0, gy + 40);
+    gg.addColorStop(0, 'rgba(232,100,63,0)');
+    gg.addColorStop(1, `rgba(232,100,63,${0.10 * gate})`);
+    fx.fillStyle = gg;
+    fx.fillRect(0, gy - 120, W, 160);
+  }
+}
+
+function drawStars(t){
+  // sparse, deterministic stars: because the piece is about attention
+  fx.save();
+  for (let i = 0; i < 90; i++){
+    const sx = (Math.sin(i * 12.9898 + S.seed) * 43758.5453) % 1;
+    const sy = (Math.sin(i * 78.233 + S.seed) * 12543.7891) % 1;
+    const x = Math.abs(sx) * W;
+    const y = Math.abs(sy) * H * 0.45;
+    const tw = 0.25 + 0.25 * Math.sin(t * 1.4 + i * 1.7);
+    fx.fillStyle = `rgba(245,230,200,${tw * 0.5})`;
+    fx.fillRect(x, y, 1.2, 1.2);
+  }
+  fx.restore();
+}
+
+function drawWave(t){
+  const base = crestScreenY();
+  const amp = S.amp * H;
+  const segs = Math.max(120, Math.floor(W / 5));
+
+  // the water column, filled from crest downward — banded strata
+  fx.save();
+  const bands = 16;
+  for (let b = 0; b < bands; b++){
+    const f = b / (bands - 1);
+    const y0 = base - amp * (1 - f) * 0.7;
+    const strokeW = 1.1 + f * 2.6;
+    fx.beginPath();
+    let started = false;
+    for (let i = 0; i <= segs; i++){
+      const xn = i / segs;
+      const y = y0 + waveHeight(xn, t) * amp * (0.55 + f * 0.75);
+      const x = xn * W;
+      // gate pinches the wave toward the seam, lifting the crest
+      const pinch = 1 - S.gate * 0.42 * Math.exp(-Math.pow((xn - 0.5) * 4.2, 2));
+      const yy = y - (S.gate * 26 * Math.exp(-Math.pow((xn - 0.5) * 3.4, 2))) * pinch;
+      if (!started){ fx.moveTo(x, yy); started = true; }
+      else fx.lineTo(x, yy);
+    }
+    const alpha = 0.06 + (1 - f) * 0.16 + S.gate * 0.10 * (1 - f);
+    fx.strokeStyle = b < 2 ? `rgba(255,217,138,${alpha})`
+                           : `rgba(242,128,58,${alpha * 0.85})`;
+    fx.lineWidth = strokeW;
+    fx.stroke();
+  }
+
+  // the crown itself: one heavy line, brightest where the wave is highest
+  fx.beginPath();
+  for (let i = 0; i <= segs; i++){
+    const xn = i / segs;
+    const y = base + waveHeight(xn, t) * amp * 0.55
+              - S.gate * 30 * Math.exp(-Math.pow((xn - 0.5) * 3.2, 2));
+    if (i === 0) fx.moveTo(0, y); else fx.lineTo(xn * W, y);
+  }
+  const cg = fx.createLinearGradient(0, 0, W, 0);
+  cg.addColorStop(0.0, 'rgba(232,100,63,0)');
+  cg.addColorStop(0.18, `rgba(242,128,58,${0.55 + S.gate * 0.3})`);
+  cg.addColorStop(0.5, `rgba(255,217,138,${0.9})`);
+  cg.addColorStop(0.82, `rgba(242,128,58,${0.55 + S.gate * 0.3})`);
+  cg.addColorStop(1.0, 'rgba(232,100,63,0)');
+  fx.strokeStyle = cg;
+  fx.lineWidth = 2.1 + S.gate * 1.1;
+  fx.shadowBlur = 26 + S.gate * 30;
+  fx.shadowColor = 'rgba(242,176,74,.55)';
+  fx.stroke();
+  fx.shadowBlur = 0;
+
+  // reflection: the waterline inverts upside-down, dimmed
+  fx.globalAlpha = 0.16;
+  fx.save();
+  fx.translate(0, base * 2 + 8);
+  fx.scale(1, -1);
+  fx.strokeStyle = 'rgba(242,128,58,.5)';
+  fx.lineWidth = 1;
+  fx.beginPath();
+  for (let i = 0; i <= segs; i++){
+    const xn = i / segs;
+    const y = base + waveHeight(xn, t) * amp * 0.55;
+    if (i === 0) fx.moveTo(0, y); else fx.lineTo(xn * W, y);
+  }
+  fx.stroke();
+  fx.restore();
+  fx.globalAlpha = 1;
+  fx.restore();
+}
+
+function drawGate(t){
+  // the seam: a vertical hairline where the wave is measuring itself.
+  const gx = W * 0.5;
+  const gy = crestScreenY();
+  const gate = S.gate;
+
+  if (gate > 0.005){
+    const h = H * (0.10 + gate * 0.55);
+    const gg = ox.createLinearGradient(gx, gy - h, gx, gy + h * 0.6);
+    gg.addColorStop(0, 'rgba(255,217,138,0)');
+    gg.addColorStop(0.5, `rgba(255,217,138,${0.10 * gate})`);
+    gg.addColorStop(1, 'rgba(232,100,63,0)');
+    ox.fillStyle = gg;
+    ox.fillRect(gx - 1.5, gy - h, 3 + gate * 5, h * 1.6);
+  }
+
+  // tick marks along the seam, spacing proportional to hold
+  if (gate > 0.05){
+    ox.save();
+    ox.strokeStyle = `rgba(255,217,138,${0.10 + gate * 0.32})`;
+    ox.lineWidth = 0.7;
+    const n = Math.floor(6 + gate * 22);
+    const span = H * 0.32;
+    for (let i = 0; i < n; i++){
+      const y = gy - span + (i / (n - 1)) * span * 2;
+      const w = 4 + gate * 9 * (0.4 + Math.abs(Math.sin(i * 0.9 + t)));
+      ox.beginPath();
+      ox.moveTo(gx - w, y);
+      ox.lineTo(gx + w, y);
+      ox.stroke();
+    }
+    ox.restore();
+  }
+}
+
+function drawParticles(dt){
+  ox.save();
+  for (let i = S.particles.length - 1; i >= 0; i--){
+    const p = S.particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy -= 0.006;      // motes lift
+    p.vx *= 0.995;
+    p.life -= dt * 0.34;
+    if (p.life <= 0){ S.particles.splice(i, 1); continue; }
+    const col = p.hot ? PAL.amber : PAL.gold;
+    ox.fillStyle = col;
+    ox.globalAlpha = p.life * (p.hot ? 0.9 : 0.55);
+    ox.beginPath();
+    ox.arc(p.x, p.y, p.size * (1 + (1 - p.life) * 0.6), 0, Math.PI * 2);
+    ox.fill();
+  }
+  ox.globalAlpha = 1;
+  ox.restore();
+}
+
+/* ---------- simulation ---------- */
+
+const proseLines = [
+  ['any crest is a place', 'where two waves agree'],
+  ['you have been standing here', 'for eight hundred waves'],
+  ['the shoreline is not', 'what stops the water'],
+  ['a wave does not arrive', 'it stops being the same wave'],
+  ['hold it a second longer', 'and it becomes a gate'],
+  ['the gate does not open', 'it forgets why it was closed'],
+  ['past the break there is no past tense'],
+  ['you are the instrument', 'and you drift'],
+  ['somewhere the amplitude is zero', 'and it is quiet like this'],
+  ['crown, then collapse, then crown', 'in a single location'],
+  ['nobody is watching', 'the wave reads as light'],
+  ['the water was always', 'the shape of the room']
+];
+let proseIdx = 0;
+let proseTimer = 0;
+
+function setProse(idx){
+  const el = document.getElementById('prose');
+  el.innerHTML = '';
+  for (const line of proseLines[idx % proseLines.length]){
+    const s = document.createElement('span');
+    s.textContent = line;
+    el.appendChild(s);
+  }
+}
+setProse(0);
+
+function phaseWord(){
+  const a = S.amp;
+  if (S.gate > 0.55) return 'measuring';
+  if (a < 0.09) return 'still water';
+  if (a < 0.2) return 'building';
+  if (a < 0.38) return 'crowning';
+  return 'at the limit';
+}
+
+let last = performance.now();
+
+function loop(now){
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  const t = (S.t += dt);
+
+  // pointer smoothing
+  S.smx += (S.mx - S.smx) * 0.06;
+  S.smy += (S.my - S.smy) * 0.06;
+
+  // gate follows pointer pressure
+  S.gate += (S.gateTarget - S.gate) * (S.gateTarget > S.gate ? 0.09 : 0.055);
+
+  // amplitude: drifts on two incommensurate sines, pushed by gate and by recency
+  const drift = 0.5 + 0.5 * Math.sin(t * 0.073 + 1.2) * Math.sin(t * 0.031 + 0.4);
+  S.ampTarget = 0.10 + drift * 0.34 + S.gate * 0.20;
+  S.amp += (S.ampTarget - S.amp) * 0.022;
+
+  // the phase only advances when the wave is being observed
+  S.phase += dt * (0.33 + S.gate * 1.4);
+  S.released += dt;
+
+  fx.clearRect(0, 0, W, H);
+  ox.clearRect(0, 0, W, H);
+
+  drawSky();
+  drawStars(t);
+  drawWave(t);
+  drawGate(t);
+  drawParticles(dt);
+
+  // attempt to detect the seam-crossing: crest height vs the gate line
+  const crest = crestScreenY() - S.amp * H * 0.55;
+  const gateY = crestScreenY() - 30 * S.gate;
+  if (S.gate > 0.7 && crest < gateY) { S.crossings++; S.seamCrossed = Math.min(1, S.seamCrossed + 0.02); }
+
+  // HUD
+  hEl.textContent = (S.amp).toFixed(3);
+  pastEl.textContent = (S.gate * S.amp).toFixed(3);
+  seamEl.textContent = S.gate > 0.05 ? 'measuring' : 'not yet';
+  stateEl.textContent = phaseWord();
+  const lit = Math.round(Math.min(1, S.amp / 0.5) * meterBars.length);
+  meterBars.forEach((b, i) => b.classList.toggle('on', i < lit));
+
+  const secs = Math.floor(t);
+  const mm = String(Math.floor(secs / 60)).padStart(2,'0');
+  const ss = String(secs % 60).padStart(2,'0');
+  clockEl.textContent = `00:${mm}:${ss}`;
+  frameEl.textContent = `frame ${String(Math.floor(t * 60)).padStart(5,'0')}`;
+
+  // prose advances on its own, but is interrupted by a release
+  proseTimer += dt;
+  if (proseTimer > 13){ proseTimer = 0; proseIdx++; setProse(proseIdx); }
+  if (S.released < 0.2 && S.broke){ S.broke = false; proseIdx++; setProse(proseIdx); }
+
+  document.getElementById('hint').style.opacity = t > 14 ? '0' : '1';
+
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
