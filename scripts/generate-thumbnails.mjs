@@ -51,7 +51,7 @@ for (const piece of pieces) {
       await page.evaluate(
         () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
       );
-      await page.locator('canvas').screenshot({ path: thumbPath, type: 'png' });
+      await page.locator('canvas').first().screenshot({ path: thumbPath, type: 'png' });
       console.log(`✓ ${piece.title} (canvas)`);
       success++;
     } else {
