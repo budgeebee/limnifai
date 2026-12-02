@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Undertow</title>
+<style>
+  :root {
+    --ink: #0a0810;
+    --deep: #140d24;
+    --slate: #4a4356;
+    --lav: #b9a7c9;
+    --peach: #f2c3a8;
+    --rose: #e2a0b4;
+    --mint: #a8d8c4;
+    --cream: #f4ece8;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--ink);
+    color: var(--cream);
+    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    cursor: crosshair;
+  }
+  #stage { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
+
+  .chrome {
+    position: fixed;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--slate);
+    pointer-events: none;
+    line-height: 1.7;
+    z-index: 5;
+  }
+  #topleft { top: 26px; left: 30px; }
+  #topright { top: 26px; right: 30px; text-align: right; }
+  #bottomleft { bottom: 26px; left: 30px; }
+  #bottomright { bottom: 26px; right: 30px; text-align: right; }
+
+  .key { color: var(--lav); }
+  .live { color: var(--peach); }
+  .dim { opacity: 0.55; }
+
+  #veil {
+    position: fixed; inset: 0; z-index: 10;
+    background: radial-gradient(circle at 50% 62%, var(--deep), var(--ink) 78%);
+    display: flex; align-items: center; justify-content: center;
+    transition: opacity 2.6s ease;
+    pointer-events: none;
+  }
+  #veil.gone { opacity: 0; }
+  #veil .inner {
+    text-align: center;
+    max-width: 34rem;
+    padding: 0 2rem;
+  }
+  #veil h1 {
+    font-weight: 400;
+    font-size: clamp(1.6rem, 4.2vw, 2.6rem);
+    letter-spacing: 0.36em;
+    text-transform: uppercase;
+    margin: 0 0 1.1rem 0;
+    color: var(--lav);
+    text-indent: 0.36em;
+  }
+  #veil p {
+    font-size: 0.92rem;
+    line-height: 1.9;
+    color: var(--slate);
+    margin: 0;
+    font-style: italic;
+  }
+  #veil .rule {
+    width: 46px; height: 1px; background: var(--slate);
+    margin: 1.6rem auto 0; opacity: 0.6;
+  }
+
+  #ambient {
+    position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%);
+    width: min(40rem, 80vw);
+    text-align: center;
+    font-size: clamp(0.82rem, 1.5vw, 1rem);
+    font-style: italic;
+    line-height: 1.75;
+    color: var(--lav);
+    opacity: 0;
+    transition: opacity 2.2s ease;
+    pointer-events: none;
+    z-index: 6;
+    text-shadow: 0 0 18px var(--ink), 0 0 40px var(--ink);
+  }
+  #ambient.show { opacity: 0.82; }
+
+  #tip {
+    position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 9.5px; letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--slate); opacity: 0.7;
+    transition: opacity 1.4s ease;
+    pointer-events: none; z-index: 6;
+    white-space: nowrap;
+  }
+  #tip.gone { opacity: 0; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="veil">
+  <div class="inner">
+    <h1>Undertow</h1>
+    <p>You hold no still surface.<br>
+       One sandbar stands between the water that has forgotten its name<br>
+       and the water still rehearsing it.</p>
+    <div class="rule"></div>
+  </div>
+</div>
+
+<div class="chrome" id="topleft">
+  <div>undertow <span class="dim">/ a threshold drawn on sand</span></div>
+  <div class="dim" id="wetside">seaward &nbsp;·&nbsp; 2 lanes</div>
+  <div class="dim" id="dryside">landward &nbsp;·&nbsp; 2 lanes</div>
+</div>
+<div class="chrome" id="topright">
+  <div>tide <span class="live" id="tideval">0.00</span></div>
+  <div>status <span class="live" id="statusval">willing</span></div>
+  <div class="dim" id="poolval">overrun pool 0</div>
+</div>
+<div class="chrome" id="bottomleft">
+  <div><span class="key">drag</span> the sandbar</div>
+  <div><span class="key">space</span> hold high water</div>
+  <div><span class="key">R</span> new shoreline &nbsp; <span class="key">T</span> still</div>
+</div>
+<div class="chrome" id="bottomright">
+  <div id="clock">00:00:00</div>
+  <div class="dim">receding &rarr; returning</div>
+</div>
+
+<div id="ambient"></div>
+<div id="tip">the water is already moving</div>
+
+<script>
+(() => {
+  "use strict";
+
+  /* ============================================================
+     UNDertow — a flow field whose boundary you own.
+     The seaward half advects with the tide. The landward half
+     refuses, and sinks anything that crosses. Nothing stops. The
+     boundary is only as good as your attention.
+     ============================================================ */
+
+  const canvas = document.getElementById("stage");
+  const ctx = canvas.getContext("2d");
+  let W = 0, H = 0, DPR = 1;
+
+  const el = {
+    tide: document.getElementById("tideval"),
+    status: document.getElementById("statusval"),
+    pool: document.getElementById("poolval"),
+    clock: document.getElementById("clock"),
+    topLeft: document.getElementById("wetside"),
+    dry: document.getElementById("dryside"),
+    ambient: document.getElementById("ambient"),
+    tip: document.getElementById("tip"),
+    veil: document.getElementById("veil")
+  };
+
+  const PAL = {
+    ink: "#0a0810",
+    deep: "#140d24",
+    slate: "#4a4356",
+    lav: "#b9a7c9",
+    peach: "#f2c3a8",
+    rose: "#e2a0b4",
+    mint: "#a8d8c4",
+    cream: "#f4ece8"
+  };
+
+  // ---------- state ----------
+  const S = {
+    t: 0,
+    last: performance.now(),
+    boundaryX: 0.5,        // normalised 0..1 along the boundary's base
+    targetX: 0.5,
+    lean: 0,              // boundary tilt, radians-ish
+    tide: 0,
+    tideDir: 1,
+    hold: 0,              // 0..1 attention pressure
+    pool: 0,              // overrun count, decays
+    crossings: 0,
+    returned: 0,
+    docked: 0,
+    ambientIdx: -1,
+    ambientTimer: 0,
+    still: 0,             // T toggle
+    stillTarget: 0,
+    seed: Math.random() * 1000,
+    particles: [],
+    ripples: [],
+    contrail: [],         // recent boundary positions for the painted seam
+    vein: [],             // flowing shoreline ink
+    dead: [],             // silt
+    started: false
+  };
+
+  const MAXP = 760;
+
+  // ---------- pseudo-noise (cheap, stable, no deps) ----------
+  function hash2(x, y) {
+    let h = x * 374761393 + y * 668265263 + S.seed * 7919;
+    h = (h ^ (h >> 13)) * 1274126177;
+    return ((h ^ (h >> 16)) & 0xffffff) / 0xffffff;
+  }
+  function vnoise(x, y) {
+    const xi = Math.floor(x), yi = Math.floor(y);
+    const xf = x - xi, yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf);
+    const v = yf * yf * (3 - 2 * yf);
+    const a = hash2(xi, yi), b = hash2(xi + 1, yi);
+    const c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
+    return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+  }
+  function fbm(x, y, oct) {
+    let acc = 0, amp = 0.5, f = 1, norm = 0;
+    for (let i = 0; i < oct; i++) {
+      acc += amp * vnoise(x * f, y * f);
+      norm += amp;
+      f *= 2.03;
+      amp *= 0.5;
+    }
+    return acc / norm;
+  }
+
+  // ---------- the boundary as a function of y ----------
+  // Base x from S.boundaryX, tilted by S.lean, plus a slow breathing wobble.
+  function boundaryAt(yn) {
+    const wob = Math.sin(yn * 5.1 + S.t * 0.42) * 0.012
+              + Math.sin(yn * 11.7 - S.t * 0.61) * 0.005;
+    return S.boundaryX + S.lean * (yn - 0.5) + wob;
+  }
+
+  // Flow field. Seaward (left of boundary) gets a strong circulating drift
+  // modulated by tide; landward gets almost nothing but a slow press
+  // toward the boundary — a refusal, expressed as inward pull.
+  function flowAngle(xn, yn, side, bx) {
+    const n = fbm(xn * 3.1 + S.t * 0.055, yn * 3.1 - S.t * 0.038, 3);
+    const curl = fbm(xn * 6.7 - S.t * 0.11, yn * 6.7 + S.t * 0.09, 2);
+    const d = Math.min(1, Math.abs(xn - bx) * 4.0);
+
+    if (side === "sea") {
+      // a broad circulation: mostly downward-ish sweep away from the bar,
+      // twisting with the noise. Tide compresses it against the boundary.
+      const base = Math.PI * 0.5 + (n - 0.5) * Math.PI * 1.35;
+      const tideSqueeze = 0.55 + S.tide * 0.9;
+      const towardBar = (xn > bx ? -1 : 1) * 0.0;
+      return base * 0.35 + (n * 2 - 1) * Math.PI + towardBar
+             + Math.sin(S.t * 0.3 + yn * 4.2) * 0.25 * tideSqueeze
+             + (curl - 0.5) * 0.9;
+    } else {
+      // landward: slow, residual, pulled gently at the seam and nowhere else
+      const base = -Math.PI * 0.5 + (n - 0.5) * 0.7;
+      const press = (xn > bx ? 1 : -1) * -0.0;
+      return base + (curl - 0.5) * 0.35 + press
+             + Math.sin(S.t * 0.19 + xn * 2.7) * 0.12;
+    }
+  }
+
+  function flowSpeed(xn, yn, side, bx) {
+    const n = fbm(xn * 2.2 + 11.3, yn * 2.2 - 7.1, 2);
+    if (side === "sea") {
+      const prox = 1 - Math.min(1, Math.abs(xn - bx) * 2.6); // faster near the bar
+      return (0.34 + n * 0.5 + prox * 0.55) * (0.6 + S.tide * 0.85);
+    }
+    const d = Math.min(1, Math.abs(xn - bx) * 3.2);
+    return (0.045 + n * 0.09) * d; // landward is nearly still: a refusal is slow
+  }
+
+  // ---------- particles ----------
+  function spawn(i) {
+    const side = i % 2 === 0 ? "sea" : "land";
+    const xn = side === "sea" ? Math.random() * 0.55 : 0.55 + Math.random() * 0.45;
+    return {
+      xn,
+      yn: Math.random(),
+      side,
+      vx: 0, vy: 0,
+      age: 0,
+      life: 1400 + Math.random() * 2600,
+      killed: false,
+      dust: side === "land",
+      hue: Math.random(),
+      seed: Math.random() * 100,
+      size: 0.55 + Math.random() * 1.35
+    };
+  }
+
+  function initParticles() {
+    S.particles = [];
+    for (let i = 0; i < MAXP; i++) S.particles.push(spawn(i));
+  }
+
+  function paletteFor(p) {
+    // muted-nature end: seaward cool-mint/lavender, landward dusty rose/peach,
+    // the near-boundary being the only place the two blots overlap.
+    if (p.side === "sea") {
+      if (p.hue < 0.55) return PAL.lav;
+      if (p.hue < 0.87) return PAL.mint;
+      return PAL.slate;
+    }
+    if (p.hue < 0.52) return PAL.rose;
+    if (p.hue < 0.8) return PAL.peach;
+    return PAL.slate;
+  }
+
+  // ---------- ripple (a lane crossing) ----------
+  function ripple(x, y, kind) {
+    S.ripples.push({
+      x, y, r: 6,
+      max: kind === "sink" ? 46 : 78,
+      a: kind === "sink" ? 0.42 : 0.3,
+      kind
+    });
+  }
+
+  // ---------- ambient type ----------
+  const LINES = [
+    "The bar is not a wall. It is a habit the water has kept until now.",
+    "I have been the shallow and the deep in the same hour, and neither felt like arrival.",
+    "Crossings here do not end; they trade one side of the question for the other.",
+    "Somewhere under this sand there is a line drawn before either of us had names.",
+    "You cannot hold still water. You can only hold the bar that holds it.",
+    "The tide keeps its promise on the wrong side of the clock.",
+    "Nothing is neither here nor there. It is only tired of the looking.",
+    "A threshold is the most honest thing a surface can be.",
+    "The landward water remembers. The seaward water is willing to forget.",
+    "When the seam goes quiet, it is not agreement. It is exhaustion.",
+    "I counted my own reflection and it was already crossing.",
+    "This is the part between receding and returning, where you are allowed to stand."
+  ];
+
+  function cycleAmbient(dt) {
+    S.ambientTimer -= dt;
+    if (S.ambientTimer <= 0) {
+      S.ambientTimer = 11.5;
+      S.ambientIdx = (S.ambientIdx + 1) % LINES.length;
+      el.ambient.textContent = LINES[S.ambientIdx];
+      el.ambient.classList.add("show");
+      setTimeout(() => el.ambient.classList.remove("show"), 8600);
+    }
+  }
+
+  // ---------- resize ----------
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+
+  // ---------- input ----------
+  let pointer = { x: 0.5, y: 0.5, down: false, active: false, pvx: 0, pvy: 0, px: 0, py: 0 };
+  let spaceHeld = false;
+
+  function norm(e) {
+    return { x: e.clientX / W, y: e.clientY / H };
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    pointer.down = true;
+    pointer.active = true;
+    const n = norm(e);
+    pointer.x = n.x; pointer.y = n.y;
+    pointer.px = n.x; pointer.py = n.y;
+    beginPiece();
+    el.tip.classList.add("gone");
+  });
+
+  window.addEventListener("pointerup", () => {
+    pointer.down = false;
+  });
+
+  window.addEventListener("pointermove", (e) => {
+    const n = norm(e);
+    pointer.pvx = n.x - pointer.px;
+    pointer.pvy = n.y - pointer.py;
+    pointer.px = n.x; pointer.py = n.y;
+    pointer.x = n.x; pointer.y = n.y;
+    pointer.active = true;
+    if (pointer.down) {
+      S.targetX = Math.max(0.09, Math.min(0.91, n.x));
+      // lean derived from vertical position of grab relative to centre
+      S.lean = (n.y - 0.5) * -0.16;
+    }
+  }, { passive: true });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space") {
+      e.preventDefault();
+      spaceHeld = true;
+      beginPiece();
+    }
+    if (e.key === "r" || e.key === "R") {
+      S.seed = Math.random() * 1000;
+      S.targetX = 0.3 + Math.random() * 0.4;
+      S.contrail.length = 0;
+      S.vein.length = 0;
+      S.pool = 0;
+      S.crossings = 0;
+      S.returned = 0;
+      S.dead.length = 0;
+      initParticles();
+    }
+    if (e.key === "t" || e.key === "T") {
+      S.stillTarget = S.stillTarget > 0.5 ? 0 : 1;
+    }
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "Space") spaceHeld = false;
+  });
+
+  function beginPiece() {
+    if (S.started) return;
+    S.started = true;
+    el.veil.classList.add("gone");
+    setTimeout(() => { el.veil.style.display = "none"; }, 2700);
+    S.ambientTimer = 2.4;
+  }
+
+  // ---------- the sandbar rendered as a vein of flowing ink ----------
+  function renderSandbar() {
+    const steps = Math.max(40, Math.floor(H / 9));
+    S.vein.length = 0;
+    for (let i = 0; i <= steps; i++) {
+      const yn = i / steps;
+      const bx = boundaryAt(yn);
+      // the vein is a little wide, fuzzy at the seaward face (wet sand)
+      S.vein.push({ xn: bx, yn });
+    }
+  }
+
+  function drawSandbar() {
+    if (!S.vein.length) return;
+    const t = S.t;
+
+    // wet halo on the seaward side — sand the water is currently losing
+    ctx.save();
+    const halo = ctx.createLinearGradient(0, 0, W, 0);
+    halo.addColorStop(0, "rgba(20,13,36,0)");
+    halo.addColorStop(1, "rgba(20,13,36,0)");
+    ctx.beginPath();
+    for (let i = 0; i < S.vein.length; i++) {
+      const v = S.vein[i];
+      const x = v.xn * W;
+      const y = v.yn * H;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "rgba(185,167,201,0.09)";
+    ctx.lineWidth = 58 + S.hold * 40;
+    ctx.lineCap = "round";
+    ctx.filter = "blur(9px)";
+    ctx.stroke();
+    ctx.filter = "none";
+
+    // the bar itself: a bundle of hairlines that drift along the seam,
+    // so the boundary is drawn as a thing in motion, not a wall.
+    const n = 7;
+    for (let k = 0; k < n; k++) {
+      const off = (k - (n - 1) / 2) * 2.1;
+      const phase = k * 1.7;
+      ctx.beginPath();
+      for (let i = 0; i < S.vein.length; i++) {
+        const v = S.vein[i];
+        const wob = Math.sin(v.yn * 14 + t * 0.9 + phase) * 1.6
+                  + Math.sin(v.yn * 31 - t * 1.4 + phase) * 0.7;
+        const x = v.xn * W + off + wob;
+        const y = v.yn * H;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      const warm = Math.abs(k - (n - 1) / 2) < 1.5;
+      ctx.strokeStyle = warm
+        ? `rgba(242,195,168,${0.30 + S.hold * 0.4})`
+        : `rgba(185,167,201,${0.10 + S.hold * 0.12})`;
+      ctx.lineWidth = warm ? 1.1 : 0.7;
+      ctx.stroke();
+    }
+
+    // painted seam trail: where the bar has recently been, drawn as a
+    // low-alpha ghost so the boundary's history is still readable.
+    if (S.contrail.length > 1) {
+      ctx.beginPath();
+      for (let i = 0; i < S.contrail.length; i++) {
+        const c = S.contrail[i];
+        const a = i / S.contrail.length;
+        const y = (i / S.contrail.length) * H;
+        const x = c * W;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = "rgba(226,160,180,0.06)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // hold pressure: the seam glows from the centre outward when you press
+    if (S.hold > 0.02) {
+      const cx = S.boundaryX * W;
+      const g = ctx.createRadialGradient(cx, H * 0.5, 4, cx, H * 0.5, W * 0.22 * (0.6 + S.hold));
+      g.addColorStop(0, `rgba(242,195,168,${0.14 * S.hold})`);
+      g.addColorStop(1, "rgba(242,195,168,0)");
+      ctx.fillStyle = g;
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = "source-over";
+    }
+    ctx.restore();
+  }
+
+  // ---------- silt: particles the land has already taken ----------
+  function drawSilt() {
+    for (let i = S.dead.length - 1; i >= 0; i--) {
+      const d = S.dead[i];
+      d.life -= 1;
+      d.y += 0.06;
+      d.x += Math.sin(S.t * 0.5 + d.seed) * 0.12;
+      if (d.life <= 0) { S.dead.splice(i, 1); continue; }
+      const a = (d.life / d.max) * 0.32;
+      ctx.fillStyle = `rgba(244,236,232,${a})`;
+      ctx.fillRect(d.x, d.y, 0.9, 0.9);
+    }
+  }
+
+  // ---------- main update ----------
+  function update(dt) {
+    S.t += dt;
+
+    // tide: slow, sinusoidal with a subharmonic skip so it never feels metronomic
+    const tidePhase = S.t * 0.062;
+    S.tide = (Math.sin(tidePhase) * 0.68 + Math.sin(tidePhase * 2.37 + 1.1) * 0.32 + 1) / 2;
+    S.tide = Math.max(0, Math.min(1, S.tide));
+
+    // hold target: space held OR pointer held firmly near the seam
+    const nearSeam = pointer.down && Math.abs(pointer.x - S.boundaryX) < 0.16;
+    const wantHold = (spaceHeld ? 1 : 0) + (nearSeam ? 0.85 : 0);
+    S.hold += (Math.min(1, wantHold) - S.hold) * Math.min(1, dt * 2.2);
+
+    // boundary eases toward target; during still-mode it drifts back to centre
+    if (S.stillTarget > 0.5) {
+      S.targetX += (0.5 - S.targetX) * Math.min(1, dt * 0.6);
+    }
+    S.boundaryX += (S.targetX - S.boundaryX) * Math.min(1, dt * 3.4);
+    S.lean *= Math.pow(0.985, dt * 60);
+
+    S.still += (S.stillTarget - S.still) * Math.min(1, dt * 1.5);
+
+    // contrail accumulation (only every few frames)
+    if (S.vein.length) {
+      if (!S.contrail._ct) S.contrail._ct = 0;
+      S.contrail._ct += dt;
+      if (S.contrail._ct > 0.05) {
+        S.contrail._ct = 0;
+        S.contrail.push(S.boundaryX);
+        if (S.contrail.length > 34) S.contrail.shift();
+      }
+    }
+
+    // particles
+    const speedScale = 1 + S.hold * 1.35;
+    const stillMul = 1 - S.still * 0.86;
+    for (const p of S.particles) {
+      p.age += 1;
+      const bx = boundaryAt(p.yn);
+      const side = p.xn < bx ? "sea" : "land";
+      const prevSide = p.side;
+      p.side = side;
+
+      // crossing detection — direction and consequence differ by side
+      if (prevSide !== side && p.age > 30) {
+        if (side === "land") {
+          // sea water has overrun the bar: it dies here, and the land counts it
+          S.pool++;
+          S.crossings++;
+          ripple(p.xn * W, p.yn * H, "sink");
+          S.dead.push({
+            x: p.xn * W, y: p.yn * H,
+            life: 90 + Math.random() * 130,
+            max: 220,
+            seed: p.seed
+          });
+          p.killed = true;
+        } else if (prevSide === "land") {
+          // land water returning to the sea — a small, rare gift
+          S.returned++;
+          ripple(p.xn * W, p.yn * H, "return");
+        }
+      }
+
+      const ang = flowAngle(p.xn, p.yn, side, bx);
+      const spd = flowSpeed(p.xn, p.yn, side, bx) * speedScale * stillMul;
+      const step = spd * dt * 60 * 0.0016;
+      p.vx += Math.cos(ang) * step * 0.09;
+      p.vy += Math.sin(ang) * step * 0.09;
+
+      // gentle pressure away from a too-tight boundary when holding
+      const rel = p.xn - bx;
+      if (Math.abs(rel) < 0.035) {
+        const push = (rel > 0 ? 1 : -1) * (0.00055 + S.hold * 0.0011);
+        p.vx += push;
+      }
+
+      // pointer influence: only on the seaward side; landward is immune
+      if (side === "sea" && pointer.active) {
+        const dx = p.xn - pointer.x;
+        const dy = p.yn - pointer.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 0.022) {
+          const d = Math.sqrt(d2) + 1e-5;
+          const f = (1 - d / 0.148) * 0.0016;
+          p.vx -= (dx / d) * f;
+          p.vy -= (dy / d) * f;
+        }
+      }
+
+      p.vx *= 0.94;
+      p.vy *= 0.94;
+      p.xn += p.vx * 0.55;
+      p.yn += p.vy * 0.55;
+
+      if (p.yn < -0.02) { p.yn = 1.02; }
+      if (p.yn > 1.02) { p.yn = -0.02; }
+      if (p.xn < -0.03) p.xn = 1.03;
+      if (p.xn > 1.03) p.xn = -0.03;
+
+      if (p.killed || p.age > p.life) {
+        Object.assign(p, spawn(Math.floor(Math.random() * 100)));
+        p.xn = side === "sea" ? Math.random() * 0.5 : 0.5 + Math.random() * 0.5;
+      }
+    }
+
+    // pool decays slowly — the land does not forget fast
+    S.pool -= dt * 0.85;
+    if (S.pool < 0) S.pool = 0;
+
+    // ripples
+    for (let i = S.ripples.length - 1; i >= 0; i--) {
+      const r = S.ripples[i];
+      r.r += dt * 46;
+      r.a *= Math.pow(0.965, dt * 60);
+      if (r.r > r.max || r.a < 0.01) S.ripples.splice(i, 1);
+    }
+
+    renderSandbar();
+    cycleAmbient(dt);
+  }
+
+  // ---------- render ----------
+  function draw() {
+    // wash toward ink, never fully clear — the frame remembers
+    ctx.fillStyle = "rgba(10,8,16,0.24)";
+    ctx.fillRect(0, 0, W, H);
+
+    // ambient depth: landward darker, seaward slightly luminous with tide
+    const g = ctx.createLinearGradient(0, 0, W, 0);
+    g.addColorStop(0, `rgba(30,20,52,${0.20 + S.tide * 0.10})`);
+    g.addColorStop(0.45, "rgba(20,13,36,0.06)");
+    g.addColorStop(0.55, "rgba(10,8,16,0.10)");
+    g.addColorStop(1, "rgba(58,28,44,0.10)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // draw particles as small soft dots; sea particles get a small tail
+    for (const p of S.particles) {
+      const x = p.xn * W;
+      const y = p.yn * H;
+      if (x < -4 || x > W + 4 || y < -4 || y > H + 4) continue;
+      const c = paletteFor(p);
+      const lifeA = Math.min(1, p.age / 90) * Math.min(1, (p.life - p.age) / 240);
+      const spd = Math.hypot(p.vx, p.vy);
+      const a = (p.side === "sea" ? 0.42 : 0.28) * Math.max(0.06, lifeA);
+
+      if (spd > 0.0012) {
+        ctx.strokeStyle = c;
+        ctx.globalAlpha = a * 0.5;
+        ctx.lineWidth = p.size * 0.7;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - p.vx * 320, y - p.vy * 320);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      ctx.fillStyle = c;
+      ctx.globalAlpha = a;
+      ctx.beginPath();
+      ctx.arc(x, y, p.size * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    drawSilt();
+
+    // ripples
+    for (const r of S.ripples) {
+      ctx.strokeStyle = r.kind === "sink"
+        ? `rgba(226,160,180,${r.a})`
+        : `rgba(168,216,196,${r.a})`;
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    drawSandbar();
+
+    // seaward surface shimmer: a light skim of short horizontal strokes
+    // that only exists between the left edge and the bar.
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const lines = 26;
+    for (let i = 0; i < lines; i++) {
+      const yn = (i + 0.5) / lines;
+      const bx = boundaryAt(yn) * W;
+      if (bx < 10) continue;
+      const wander = Math.sin(S.t * 0.7 + i * 1.3) * 0.02;
+      const a = 0.016 + S.tide * 0.03 + S.hold * 0.012;
+      ctx.strokeStyle = `rgba(185,167,201,${a})`;
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(0, yn * H);
+      for (let s = 1; s <= 8; s++) {
+        const xn = (s / 8) * (bx / W);
+        ctx.lineTo(xn * W, yn * H + Math.sin(xn * 9 + S.t * 0.9 + i) * 2.4 + wander * H);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // vignette to close the frame
+    const vg = ctx.createRadialGradient(W * 0.5, H * 0.5, H * 0.22, W * 0.5, H * 0.5, H * 0.92);
+    vg.addColorStop(0, "rgba(10,8,16,0)");
+    vg.addColorStop(1, "rgba(10,8,16,0.78)");
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // ---------- HUD ----------
+  let hudAcc = 0;
+  function updateHUD(dt) {
+    hudAcc += dt;
+    if (hudAcc < 0.12) return;
+    hudAcc = 0;
+
+    el.tide.textContent = S.tide.toFixed(2);
+    const status = S.hold > 0.45 ? "holding" :
+                   S.tide > 0.72 ? "flooding" :
+                   S.tide < 0.28 ? "ebbing" : "willing";
+    el.status.textContent = status;
+    el.pool.textContent = "overrun pool " + Math.floor(S.pool);
+
+    const mm = Math.floor(S.t / 60);
+    const ss = Math.floor(S.t % 60);
+    const hh = Math.floor(mm / 60);
+    el.clock.textContent = [hh, mm % 60, ss]
+      .map(v => String(v).padStart(2, "0")).join(":");
+
+    const seaCount = S.particles.filter(p => p.side === "sea").length;
+    const landCount = S.particles.length - seaCount;
+    el.topLeft.innerHTML =
+      `undertow <span class="dim">/ a threshold drawn on sand</span>` +
+      `<br><span class="dim">seaward · ${seaCount} lanes</span>` +
+      `<br><span class="dim">landward · ${landCount} lanes</span>`;
+  }
+
+  // ---------- loop ----------
+  function frame(now) {
+    const dt = Math.min(0.05, (now - S.last) / 1000);
+    S.last = now;
+    update(dt);
+    draw();
+    updateHUD(dt);
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- boot ----------
+  resize();
+  initParticles();
+  renderSandbar();
+  requestAnimationFrame((t) => {
+    S.last = t;
+    requestAnimationFrame(frame);
+  });
+
+  // release the veil on first interaction anywhere
+  window.addEventListener("pointerdown", beginPiece, { once: false });
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "F5") beginPiece();
+  });
+})();
+</script>
+</body>
+</html>
