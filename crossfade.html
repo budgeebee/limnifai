@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Crossfade</title>
+<style>
+  :root{
+    --void:#020206;
+    --deep:#060814;
+    --indigo:#0c1030;
+    --sapphire:#0f1a4a;
+    --midblue:#1b3a7a;
+    --pale:#3f6fb0;
+    --dim:#2a3560;
+    --bone:#e6ecf6;
+    --coral:#e8734a;
+    --orange:#f0904a;
+    --gold:#f4b44e;
+    --amber:#ffd894;
+    --hot:#ff8a5c;
+    --t:0.5;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:var(--void)}
+  body{
+    font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    color:var(--dim);
+    -webkit-font-smoothing:antialiased;
+    cursor:crosshair;
+    user-select:none;
+    touch-action:none;
+  }
+  #stage{position:fixed;inset:0;overflow:hidden}
+
+  /* ---------- the two rooms ---------- */
+  .room{
+    position:absolute;top:0;bottom:0;
+    will-change:transform,opacity,filter;
+    transition:filter .12s linear;
+  }
+  #roomCold{left:0;width:100%;background:
+    radial-gradient(120% 90% at 18% 42%, #101a44 0%, #080c22 42%, var(--deep) 78%, var(--void) 100%);
+  }
+  #roomWarm{right:0;width:100%;background:
+    radial-gradient(120% 90% at 82% 58%, #4a1e12 0%, #2a0f0a 40%, #12060a 78%, #060208 100%);
+  }
+
+  /* vertical strata — the architecture each room is made of */
+  .strut{
+    position:absolute;left:0;width:100%;
+    height:1px;transform-origin:0 50%;
+    will-change:transform,opacity;
+  }
+  #roomCold .strut{background:linear-gradient(90deg,rgba(63,111,176,0) 0%,rgba(63,111,176,.5) 30%,rgba(63,111,176,.16) 100%)}
+  #roomWarm .strut{background:linear-gradient(270deg,rgba(244,180,78,0) 0%,rgba(244,180,78,.5) 30%,rgba(240,144,74,.16) 100%)}
+
+  /* room furniture: thin lit edges so both rooms read as places */
+  .panel{position:absolute;will-change:opacity}
+  #roomCold .panel{border-left:1px solid rgba(63,111,176,.45);border-top:1px solid rgba(27,58,122,.5)}
+  #roomWarm .panel{border-left:1px solid rgba(244,180,78,.45);border-top:1px solid rgba(171,84,40,.5)}
+
+  /* ---------- the seam ---------- */
+  #seam{
+    position:absolute;top:0;bottom:0;width:0;
+    pointer-events:none;z-index:40;
+    will-change:left;
+  }
+  #seam::before{
+    content:"";position:absolute;top:0;bottom:0;left:-1px;width:2px;
+    background:linear-gradient(180deg,
+      rgba(230,236,246,0) 0%,
+      rgba(230,236,246,.55) 12%,
+      rgba(255,255,255,.95) 50%,
+      rgba(230,236,246,.55) 88%,
+      rgba(230,236,246,0) 100%);
+    box-shadow:0 0 14px rgba(230,236,246,.55), 0 0 46px rgba(110,150,210,.28);
+  }
+  /* the ember — only while mixing */
+  #ember{
+    position:absolute;top:0;bottom:0;left:0;width:0;opacity:0;z-index:41;
+    pointer-events:none;will-change:opacity,left;
+  }
+  #ember::before{
+    content:"";position:absolute;top:0;bottom:0;left:-2px;width:4px;
+    background:linear-gradient(180deg,
+      rgba(255,138,92,0) 0%,
+      rgba(255,216,148,.85) 50%,
+      rgba(255,138,92,0) 100%);
+    box-shadow:0 0 22px rgba(255,138,92,.7), 0 0 80px rgba(232,115,74,.35);
+  }
+
+  /* ---------- blending zone (DOM, real backdrop desaturation) ---------- */
+  #blend{
+    position:absolute;top:0;bottom:0;z-index:20;
+    pointer-events:none;
+    background:rgba(4,5,12,.42);
+    border-left:1px solid rgba(230,236,246,.05);
+    border-right:1px solid rgba(230,236,246,.05);
+    will-change:left,width,opacity;
+  }
+  #blend .haze{
+    position:absolute;inset:0;
+    background:linear-gradient(90deg,
+      rgba(6,8,20,.0) 0%,
+      rgba(230,236,246,.05) 50%,
+      rgba(6,8,20,0) 100%);
+  }
+  #blend .zig{
+    position:absolute;top:0;bottom:0;width:1px;
+    background:repeating-linear-gradient(180deg,
+      rgba(230,236,246,.5) 0 3px,
+      rgba(230,236,246,0) 3px 9px);
+    will-change:transform,opacity;
+  }
+
+  /* ---------- floating value marks ---------- */
+  .mark{
+    position:absolute;width:2px;height:2px;border-radius:50%;
+    background:var(--bone);opacity:.35;z-index:3;
+    will-change:transform,opacity;
+  }
+  .mark.bell{
+    width:5px;height:5px;background:var(--amber);
+    box-shadow:0 0 7px var(--amber);opacity:.9;
+  }
+
+  /* a value dropping flat: brief streaked mute */
+  .flat{
+    position:absolute;font-size:9px;letter-spacing:.22em;
+    color:var(--bone);opacity:0;z-index:42;pointer-events:none;
+    white-space:nowrap;will-change:opacity,transform;
+    text-transform:uppercase;
+  }
+
+  /* ---------- chrome ---------- */
+  .chrome{
+    position:absolute;z-index:60;pointer-events:none;
+    font-size:9.5px;letter-spacing:.2em;text-transform:uppercase;
+    line-height:1.9;color:var(--dim);
+    mix-blend-mode:screen;
+  }
+  #cTitle{top:26px;left:30px}
+  #cTitle b{display:block;font-size:12px;letter-spacing:.54em;color:var(--bone);font-weight:400;margin-bottom:5px}
+  #cRight{top:26px;right:30px;text-align:right}
+  #cRight .val{color:var(--bone);letter-spacing:.12em}
+  #cLeft{bottom:26px;left:30px}
+  #cRightB{bottom:26px;right:30px;text-align:right}
+
+  /* right meter: the crossfader position, a real control-readout */
+  #meter{
+    position:absolute;right:30px;top:50%;transform:translateY(-50%);
+    width:2px;height:34vh;background:rgba(42,53,96,.55);z-index:60;pointer-events:none;
+  }
+  #meter .fill{
+    position:absolute;left:-1px;width:4px;
+    box-shadow:0 0 10px rgba(230,236,246,.7);
+    will-change:transform,height,top,background;
+  }
+  #meter .fill.warm{
+    background:var(--gold);left:auto;right:-1px;
+    box-shadow:0 0 10px rgba(244,180,78,.6);
+  }
+  #meter .notch{
+    position:absolute;left:-7px;width:16px;height:1px;background:rgba(63,111,176,.5);
+  }
+  #meter .lbl{
+    position:absolute;left:16px;font-size:8px;letter-spacing:.18em;color:var(--dim);
+    transform:translateY(-50%);white-space:nowrap;
+  }
+  #bankLbl{
+    position:absolute;left:50%;bottom:96px;transform:translateX(-50%);
+    z-index:60;pointer-events:none;text-align:center;
+    font-size:9px;letter-spacing:.3em;text-transform:uppercase;color:var(--dim);
+    will-change:opacity;
+  }
+
+  #hint{
+    position:absolute;left:50%;bottom:26px;transform:translateX(-50%);
+    z-index:60;pointer-events:none;white-space:nowrap;
+    font-size:9px;letter-spacing:.18em;color:var(--dim);
+    transition:opacity 1.2s ease;
+  }
+
+  /* poetic line, centred, muted — the seam speaks */
+  #verse{
+    position:absolute;left:50%;bottom:0;width:min(760px,86vw);
+    transform:translateX(-50%);
+    z-index:55;pointer-events:none;text-align:center;
+    font-family:ui-monospace,Menlo,monospace;
+    font-size:clamp(10px,1.35vw,14px);
+    letter-spacing:.12em;line-height:2;
+    color:rgba(230,236,246,.62);
+    will-change:opacity;
+  }
+  #verse span{display:block;transition:opacity .9s ease}
+
+  @media (max-width:640px){
+    #cLeft,#cRightB{font-size:8px}
+    #cTitle{top:18px;left:16px}
+    #cRight{top:18px;right:16px}
+    #cLeft{bottom:16px;left:16px}
+    #cRightB{bottom:16px;right:16px}
+    #meter{right:16px}
+    #hint{bottom:16px;font-size:8px;width:100%;text-align:center}
+    #bankLbl{bottom:78px;font-size:8px}
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="room" id="roomCold"></div>
+  <div class="room" id="roomWarm"></div>
+  <div id="blend"><div class="haze"></div><div class="zig" id="zigA"></div><div class="zig" id="zigB"></div></div>
+  <div id="seam"></div>
+  <div id="ember"></div>
+
+  <div class="chrome" id="cTitle"><b>CROSSFADE</b>two rooms, one channel</div>
+  <div class="chrome" id="cRight">
+    blend <span class="val" id="vBlend">000</span><br>
+    dup <span class="val" id="vDup">0.0</span><br>
+    eq <span class="val" id="vEq">0.0</span>
+  </div>
+  <div class="chrome" id="cLeft">
+    cold <span class="val" id="vCold">50.0</span><br>
+    warm <span class="val" id="vWarm">50.0</span><br>
+    <span id="vMax">max &mdash;</span>
+  </div>
+  <div class="chrome" id="cRightB">
+    <span id="vBank">bank a</span><br>
+    <span id="vState">apart</span>
+  </div>
+
+  <div id="meter">
+    <div class="fill" id="mFill"></div>
+    <div class="fill warm" id="mWarmFill"></div>
+    <div class="notch" style="top:0%"><span class="lbl">cold 100</span></div>
+    <div class="notch" style="top:50%"><span class="lbl">null</span></div>
+    <div class="notch" style="top:100%"><span class="lbl">warm 100</span></div>
+  </div>
+
+  <div id="bankLbl">bank a &mdash; hold to send</div>
+  <div id="hint">move to crossfade &nbsp;·&nbsp; hold to open the seam &nbsp;·&nbsp; B bank &nbsp;·&nbsp; R reset</div>
+  <div id="verse"></div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  /* ============================================================
+     CROSSFADE — a sound board for two rooms that cannot both be
+     heard. The seam mixes between them; near equality it nulls.
+     ============================================================ */
+
+  const stage   = document.getElementById("stage");
+  const roomCold= document.getElementById("roomCold");
+  const roomWarm= document.getElementById("roomWarm");
+  const blend   = document.getElementById("blend");
+  const zigA    = document.getElementById("zigA");
+  const zigB    = document.getElementById("zigB");
+  const seamEl  = document.getElementById("seam");
+  const emberEl = document.getElementById("ember");
+  const mFill   = document.getElementById("mFill");
+  const mWarmFill = document.getElementById("mWarmFill");
+
+  const vBlend = document.getElementById("vBlend");
+  const vDup   = document.getElementById("vDup");
+  const vEq    = document.getElementById("vEq");
+  const vCold  = document.getElementById("vCold");
+  const vWarm  = document.getElementById("vWarm");
+  const vMax   = document.getElementById("vMax");
+  const vBank  = document.getElementById("vBank");
+  const vState = document.getElementById("vState");
+  const bankLbl= document.getElementById("bankLbl");
+  const hint   = document.getElementById("hint");
+  const verse  = document.getElementById("verse");
+
+  const TAU = Math.PI * 2;
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const ease = t => t * t * (3 - 2 * t);
+
+  let W = window.innerWidth, H = window.innerHeight;
+
+  /* ---------- the two rooms' material ---------- */
+  const struts = [];   // {room, el, y, len, phase, freq, speed}
+  const panels = [];   // {el, x, y, w, h, room}
+  const marks  = [];   // {x, y, vx, vy, el, warm, bell, phase}
+
+  function buildRooms() {
+    // clear
+    roomCold.querySelectorAll(".strut,.panel").forEach(n => n.remove());
+    roomWarm.querySelectorAll(".strut,.panel").forEach(n => n.remove());
+    struts.length = 0; panels.length = 0;
+
+    // 46 strata per room: cold stack hugs its left spine, warm its right
+    const N = 46;
+    for (let i = 0; i < N; i++) {
+      const f = i / (N - 1);
+      // cold: dense toward the left edge, thinning outward
+      const yC = H * (0.06 + 0.88 * Math.pow(f, 0.92)) + rand(-2, 2);
+      const lenC = W * rand(0.18, 0.62) * (1.0 - 0.55 * f);
+      const eC = document.createElement("div");
+      eC.className = "strut";
+      eC.style.top = yC.toFixed(1) + "px";
+      eC.style.width = lenC.toFixed(1) + "px";
+      eC.style.left = "0px";
+      roomCold.appendChild(eC);
+      struts.push({room:0, el:eC, y:yC, len:lenC, base:lenC,
+                   phase:rand(0,TAU), speed:rand(0.05,0.22), amp:rand(3,16)});
+
+      const yW = H * (0.06 + 0.88 * Math.pow(1 - f, 0.92)) + rand(-2, 2);
+      const lenW = W * rand(0.18, 0.62) * (1.0 - 0.55 * f);
+      const eW = document.createElement("div");
+      eW.className = "strut";
+      eW.style.top = yW.toFixed(1) + "px";
+      eW.style.width = lenW.toFixed(1) + "px";
+      eW.style.right = "0px";
+      roomWarm.appendChild(eW);
+      struts.push({room:1, el:eW, y:yW, len:lenW, base:lenW,
+                   phase:rand(0,TAU), speed:rand(0.05,0.22), amp:rand(3,16)});
+    }
+
+    // furniture: a few tall thin rooms-within-rooms near each spine
+    for (let i = 0; i < 7; i++) {
+      const h = H * rand(0.14, 0.42);
+      const w = rand(26, 74);
+      const y = rand(H * 0.12, H * 0.72);
+      const eC = document.createElement("div");
+      eC.className = "panel";
+      eC.style.cssText = `left:${rand(6, W * 0.34)}px;top:${y}px;width:${w}px;height:${h}px`;
+      roomCold.appendChild(eC);
+      panels.push({el:eC, room:0});
+
+      const eW = document.createElement("div");
+      eW.className = "panel";
+      eW.style.cssText = `right:${rand(6, W * 0.34)}px;top:${rand(H*0.12,H*0.72)}px;width:${w}px;height:${h}px`;
+      roomWarm.appendChild(eW);
+      panels.push({el:eW, room:1});
+    }
+  }
+
+  /* ---------- value marks (the signal you're crossfading) ---------- */
+  function buildMarks(n) {
+    marks.forEach(m => m.el.remove());
+    marks.length = 0;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < n; i++) {
+      const el = document.createElement("div");
+      el.className = "mark" + (Math.random() < 0.17 ? " bell" : "");
+      frag.appendChild(el);
+      const bell = el.classList.contains("bell");
+      marks.push({
+        x: rand(0, W), y: rand(0, H),
+        vx: rand(-0.35, 0.35), vy: rand(-0.22, 0.22),
+        el, bell,
+        phase: rand(0, TAU), sp: rand(0.003, 0.014),
+        amp: rand(0.4, 2.2)
+      });
+    }
+    stage.appendChild(frag);
+  }
+
+  /* ---------- audio: one two-partial bed, split across the seam ----------
+     The trick: both rooms are always *playing* the same chord, but the two
+     partials are detuned by the same amount the seam is off-centre. At the
+     centre they meet, and cancel.
+  --------------------------------------------------------------------- */
+  const Audio = {
+    ctx: null, master: null, coldGain: null, warmGain: null,
+    coldOsc: null, warmOsc: null, coldLfo: null, warmLfo: null,
+    sub: null, subGain: null, breathing: true, started: false,
+
+    init() {
+      if (this.started) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      const ctx = this.ctx;
+
+      this.master = ctx.createGain();
+      this.master.gain.value = 0.0;
+      this.master.connect(ctx.destination);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 1100;
+      filter.Q.value = 0.55;
+      filter.connect(this.master);
+      this.filter = filter;
+
+      this.coldGain = ctx.createGain(); this.coldGain.gain.value = 0.22;
+      this.warmGain = ctx.createGain(); this.warmGain.gain.value = 0.22;
+      this.coldGain.connect(filter); this.warmGain.connect(filter);
+
+      // cold = a fifth; warm = the octave above the root
+      this.coldOsc = ctx.createOscillator();
+      this.coldOsc.type = "sine";
+      this.coldOsc.frequency.value = 110;
+      this.coldOsc.connect(this.coldGain);
+
+      this.warmOsc = ctx.createOscillator();
+      this.warmOsc.type = "triangle";
+      this.warmOsc.frequency.value = 164.8;
+      this.warmOsc.connect(this.warmGain);
+
+      // a low shared breath, entirely inside the null
+      this.sub = ctx.createOscillator();
+      this.sub.type = "sine";
+      this.sub.frequency.value = 41.2;
+      this.subGain = ctx.createGain();
+      this.subGain.gain.value = 0.055;
+      this.sub.connect(this.subGain);
+      this.subGain.connect(this.master);
+
+      // slow amplitude breathing on each side, out of phase
+      this.coldLfo = ctx.createOscillator();
+      this.coldLfo.frequency.value = 0.047;
+      const cg = ctx.createGain(); cg.gain.value = 0.07;
+      this.coldLfo.connect(cg); cg.connect(this.coldGain.gain);
+
+      this.warmLfo = ctx.createOscillator();
+      this.warmLfo.frequency.value = 0.061;
+      const wg = ctx.createGain(); wg.gain.value = 0.07;
+      this.warmLfo.connect(wg); wg.connect(this.warmGain.gain);
+
+      this.coldOsc.start(); this.warmOsc.start();
+      this.sub.start(); this.coldLfo.start(); this.warmLfo.start();
+      this.started = true;
+
+      // fade the room in over 2.4s
+      const now = ctx.currentTime;
+      this.master.gain.setValueAtTime(0, now);
+      this.master.gain.linearRampToValueAtTime(0.5, now + 2.4);
+    },
+
+    // detune both partials by the seam's signed distance from centre
+    tune(d) {
+      if (!this.started) return;
+      const t = this.ctx.currentTime;
+      const c = 1200 * d;                 // cents, symmetric
+      this.coldOsc.detune.setTargetAtTime(-c, t, 0.06);
+      this.warmOsc.detune.setTargetAtTime(c, t, 0.06);
+      // and the filter opens as you go further from null
+      this.filter.frequency.setTargetAtTime(760 + Math.abs(d) * 2600, t, 0.09);
+      this.master.gain.setTargetAtTime(0.32 + Math.abs(d) * 0.5, t, 0.08);
+    },
+
+    // a voice is still a voice
+    say() {
+      if (!this.started) return;
+      const t = this.ctx.currentTime;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.16, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.85);
+      g.connect(this.master);
+      const o1 = this.ctx.createOscillator();
+      o1.type = "sine"; o1.frequency.value = 220;
+      const o2 = this.ctx.createOscillator();
+      o2.type = "sine"; o2.frequency.value = 330;
+      o1.connect(g); o2.connect(g);
+      o1.start(t); o2.start(t);
+      o1.stop(t + 0.9); o2.stop(t + 0.9);
+    },
+
+    mute() {
+      if (!this.started) return;
+      const t = this.ctx.currentTime;
+      this.coldGain.gain.setTargetAtTime(0.0, t, 0.05);
+      this.warmGain.gain.setTargetAtTime(0.0, t, 0.05);
+      this.subGain.gain.setTargetAtTime(0.0, t, 0.05);
+      setTimeout(() => {
+        if (!this.started) return;
+        const t2 = this.ctx.currentTime;
+        this.coldGain.gain.setTargetAtTime(0.22, t2, 0.4);
+        this.warmGain.gain.setTargetAtTime(0.22, t2, 0.4);
+        this.subGain.gain.setTargetAtTime(0.055, t2, 0.4);
+      }, 420);
+    }
+  };
+
+  /* ---------- state ---------- */
+  const S = {
+    t: 0.5,          // seam position, 0 = all cold, 1 = all warm
+    target: 0.5,
+    hold: 0,         // 0..1 seam openness
+    holdTarget: 0,
+    px: 0.5, py: 0.5,
+    bank: 0,         // 0 = a, 1 = b
+    seamX: W * 0.5,
+    blendW: 0,
+    eq: 0,
+    dup: 0,
+    lastBeat: 0,
+    verseIdx: 0,
+    lastVerse: 0,
+    initiated: false,
+    resetAt: 0
+  };
+
+  /* ---------- input ---------- */
+  function setPointer(e) {
+    const x = (e.touches ? e.touches[0].clientX : e.clientX);
+    const y = (e.touches ? e.touches[0].clientY : e.clientY);
+    S.px = clamp(x / W, 0, 1);
+    S.py = clamp(y / H, 0, 1);
+    S.target = S.px;
+    if (!S.initiated) {
+      S.initiated = true;
+      hint.style.opacity = "0";
+      setTimeout(() => hint.style.display = "none", 1400);
+      Audio.init();
+    }
+  }
+  window.addEventListener("pointermove", setPointer, {passive:true});
+  window.addEventListener("pointerdown", e => {
+    setPointer(e);
+    S.holdTarget = 1;
+    Audio.init();
+  });
+  window.addEventListener("pointerup", () => { S.holdTarget = 0; });
+  window.addEventListener("pointercancel", () => { S.holdTarget = 0; });
+
+  window.addEventListener("keydown", e => {
+    const k = e.key.toLowerCase();
+    if (k === "b") {
+      S.bank = 1 - S.bank;
+      bankLbl.textContent = "bank " + (S.bank ? "b" : "a") + " — hold to send";
+      vBank.textContent = "bank " + (S.bank ? "b" : "a");
+      flashBank();
+    } else if (k === "r") {
+      S.target = 0.5; S.t = 0.5;
+      S.resetAt = performance.now();
+      Audio.mute();
+      buildMarks(56);
+    } else if (k === "arrowleft") {
+      S.target = clamp(S.target - 0.02, 0, 1);
+    } else if (k === "arrowright") {
+      S.target = clamp(S.target + 0.02, 0, 1);
+    }
+  });
+
+  function flashBank() {
+    bankLbl.style.opacity = "1";
+    bankLbl.style.transform = "translateX(-50%) scale(1.06)";
+    setTimeout(() => {
+      bankLbl.style.transform = "translateX(-50%) scale(1)";
+    }, 220);
+  }
+
+  /* ---------- the flat-line readout ---------- */
+  function emitFlat(x, y, d) {
+    const el = document.createElement("div");
+    el.className = "flat";
+    el.textContent = (S.bank ? "B" : "A") + " · " + (d > 0 ? "+" : "") + (d * 100).toFixed(1);
+    el.style.left = clamp(x - 14, 8, W - 60) + "px";
+    el.style.top = clamp(y - 16, 30, H - 40) + "px";
+    el.style.opacity = "0.95";
+    stage.appendChild(el);
+    const start = performance.now();
+    const drift = rand(-18, 18);
+    function tick(now) {
+      const p = (now - start) / 1100;
+      if (p >= 1) { el.remove(); return; }
+      el.style.opacity = (0.95 * (1 - p)).toFixed(3);
+      el.style.transform = `translate(${(drift * p).toFixed(1)}px,${(-14 * p).toFixed(1)}px)`;
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  /* ---------- verse ---------- */
+  const VERSES = [
+    "the channel is one wire; the rooms are two memories of it.",
+    "i want what you've stopped saying, sent at full level.",
+    "nothing between us — not quiet. the quietest possible agreement.",
+    "both of these places are true. that was never the problem.",
+    "you don't fade things out. you bring something else up.",
+    "a sound heard from both sides at once cancels into a room.",
+    "if we are perfectly aligned, we will not be audible.",
+    "the seam is not a wall. it's the fader you haven't touched.",
+    "i keep my noise; you keep yours; we keep this narrow band.",
+    "somewhere in the middle there is a place with no level at all.",
+    "the chorus of two rooms is a third, smaller, honest room.",
+    "don't meet me at the centre. meet me just off."
+  ];
+
+  function setVerse(i) {
+    verse.innerHTML = "";
+    const s = document.createElement("span");
+    s.textContent = VERSES[i % VERSES.length];
+    s.style.opacity = "0";
+    verse.appendChild(s);
+    requestAnimationFrame(() => { s.style.opacity = "1"; });
+  }
+
+  /* ---------- geometry helpers ---------- */
+  // seam position in px; an off-centre lean is inherited by every strut
+  function seamPos() {
+    return W * S.t;
+  }
+
+  /* ============================================================
+     render loop
+     ============================================================ */
+  let last = performance.now();
+  let booted = performance.now();
+
+  function frame(now) {
+    const dt = Math.min(40, now - last);
+    last = now;
+
+    const dtS = dt / 1000;
+
+    /* --- fluid seam follow --- */
+    // the seam lags the pointer: it is a fader, not a cursor
+    S.t = lerp(S.t, S.target, 1 - Math.pow(0.0018, dtS * 2.2));
+    S.t = clamp(S.t, 0, 1);
+    // a seam that arrives instantly is a cursor, not a fader
+    if (now - booted < 2500) S.t = S.target;
+    const wander = (now - booted) > 2600 && !S.initiated;
+
+    /* --- hold opens the seam --- */
+    S.hold = lerp(S.hold, S.holdTarget, 1 - Math.pow(0.002, dtS));
+    if (S.hold < 0.004) S.hold = 0;
+
+    const sx = seamPos();
+    S.seamX = sx;
+    const d = S.t - 0.5;                        // signed distance from null
+    const ad = Math.abs(d);
+
+    /* --- rooms: translate + desaturate as they lose level ---
+       cold is strongest at t=0; warm at t=1.
+       We never cross the seam: each room is clipped by the seam itself,
+       which is what makes this a crossfade and not a slide. */
+    const coldClip = clamp(S.t, 0, 1);
+    const warmClip = 1 - coldClip;
+
+    roomCold.style.clipPath = `inset(0 ${(100 - S.t * 100).toFixed(2)}% 0 0)`;
+    roomWarm.style.clipPath = `inset(0 0 0 ${(S.t * 100).toFixed(2)}% )`;
+
+    // level as brightness: a room at 20% is not dim, it is thin
+    const coldLvl = ease(clamp(1 - S.t, 0, 1));
+    const warmLvl = ease(clamp(S.t, 0, 1));
+    S.coldLvl = coldLvl; S.warmLvl = warmLvl;   // for the metre
+    roomCold.style.opacity = (0.55 + 0.45 * (1 - coldLvl)).toFixed(3);
+    roomWarm.style.opacity = (0.55 + 0.45 * (1 - warmLvl)).toFixed(3);
+    roomCold.style.filter = `saturate(${(0.9 - 0.5 * coldLvl).toFixed(3)}) brightness(${(1 - 0.10 * coldLvl).toFixed(3)})`;
+    roomWarm.style.filter = `saturate(${(0.9 - 0.5 * warmLvl).toFixed(3)}) brightness(${(1 - 0.10 * warmLvl).toFixed(3)})`;
+
+    /* --- the blend zone: where both rooms are half-present ---
+       Its width is the overlap of the two rooms' reach. At null it is
+       widest (there is no level to distinguish), at the edges it vanishes. */
+    const blendW = (1 - ad * 2) * W * 0.30;      // 0 at edges, ~0.3W at null
+    S.blendW = blendW;
+    const bx = clamp(sx - blendW / 2 - (1 - ad * 2) * W * 0.05, -W, W);
+    blend.style.left = Math.max(-W, bx).toFixed(1) + "px";
+    blend.style.width = Math.max(0, blendW).toFixed(1) + "px";
+    blend.style.opacity = Math.max(0, (1 - ad * 2.1)).toFixed(3);
+    blend.style.backdropFilter = `saturate(${(1 - (1 - ad * 2) * 0.85).toFixed(2)}) blur(${((1 - ad * 2) * 2.2).toFixed(2)}px)`;
+    blend.style.webkitBackdropFilter = blend.style.backdropFilter;
+
+    /* --- the seam itself --- */
+    seamEl.style.left = sx.toFixed(1) + "px";
+    seamEl.style.opacity = (0.42 + 0.58 * (1 - ad * 1.8)).toFixed(3);
+
+    /* --- the ember: only while open, only while mixing --- */
+    const emberOn = S.hold * (1 - ad * 1.55);
+    emberEl.style.left = sx.toFixed(1) + "px";
+    emberEl.style.opacity = clamp(emberOn, 0, 1).toFixed(3);
+
+    /* --- zigzags at the seam: two hairlines phase-shifted apart --- */
+    // they drift vertically, and their vertical scale grows with hold,
+    // so the seam becomes a visible boundary rather than a knife edge
+    const zigScale = 1 + S.hold * 7;
+    zigA.style.transform = `translateX(${(bx - (sx - W * 0.15)).toFixed(1)}px) scaleY(${zigScale.toFixed(2)})`;
+    zigA.style.opacity = (0.35 + 0.4 * (1 - ad * 2)).toFixed(3);
+    zigA.style.left = (sx - bx - W * 0.15).toFixed(1) + "px";
+    zigB.style.transform = `translateX(${(sx - bx + W * 0.15).toFixed(1)}px) scaleY(${(zigScale * 0.7).toFixed(2)})`;
+    zigB.style.opacity = (0.2 + 0.3 * (1 - ad * 2)).toFixed(3);
+    zigB.style.left = (sx - bx + W * 0.15).toFixed(1) + "px";
+
+    /* --- struts breathe, and lean away from the seam --- */
+    for (let i = 0; i < struts.length; i++) {
+      const s = struts[i];
+      const ph = now * 0.001 * s.speed + s.phase;
+      const breathe = Math.sin(ph) * s.amp;
+      // lean: a strut's length is modulated by its distance from the seam
+      const dist = s.room === 0
+        ? clamp((sx - s.base) / W, -1, 1)
+        : clamp((sx - (W - s.base)) / W, -1, 1);
+      const stretch = 1 + dist * (0.10 + S.hold * 0.34);
+      const len = Math.max(2, s.base * (0.86 + (s.room === 0 ? coldLvl : warmLvl) * 0.14) * stretch);
+      s.el.style.transform = s.room === 0
+        ? `scaleX(${(len / s.base).toFixed(4)}) translateY(${(breathe*0.3).toFixed(2)}px)`
+        : `scaleX(${(len / s.base).toFixed(4)}) translateY(${(breathe*0.3).toFixed(2)}px)`;
+      s.el.style.opacity = (s.room === 0
+        ? 0.30 + 0.55 * coldLvl * (1 - ad * 0.6) + dist * 0.10
+        : 0.30 + 0.55 * warmLvl * (1 - ad * 0.6) + dist * 0.10).toFixed(3);
+    }
+
+    /* --- panels drift, then freeze at the seam --- */
+    for (let i = 0; i < panels.length; i++) {
+      const p = panels[i];
+      const ph = now * 0.00021 + i * 1.7;
+      const drift = Math.sin(ph) * 3.4 + Math.sin(ph * 2.13) * 1.3;
+      p.el.style.transform = `translateX(${drift.toFixed(2)}px)`;
+      p.el.style.opacity = (p.room === 0
+        ? 0.28 + 0.5 * coldLvl
+        : 0.28 + 0.5 * warmLvl).toFixed(3);
+    }
+
+    /* --- marks: the signal. They are the only things that get louder. --- */
+    let maxV = 0;
+    let bellHits = 0;
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i];
+      // drift, plus a pull toward the seam — the boundary attracts signal
+      const pullX = (sx - m.x) * 0.00028 * (1 - ad);
+      const pullY = ((H * S.py) - m.y) * 0.00014 * S.hold;
+      m.vx += pullX * dt + Math.sin(now * 0.0004 + m.phase) * 0.0016;
+      m.vy += pullY * dt + Math.cos(now * 0.00033 + m.phase * 1.7) * 0.0013;
+      m.vx *= 0.995; m.vy *= 0.995;
+      m.x += m.vx * dtS * 60;
+      m.y += m.vy * dtS * 60;
+
+      // wrap in the room only — a mark that crosses the seam flips sides
+      if (m.x < -8) { m.x = W + 8; }
+      if (m.x > W + 8) { m.x = -8; }
+      if (m.y < -8) m.y = H + 8;
+      if (m.y > H + 8) m.y = -8;
+
+      const onWarm = m.x > sx;
+      const mWarm = onWarm ? warmLvl : coldLvl;
+
+      // speed = how far the value is from the seam, in this moment
+      const sp = Math.hypot(m.vx, m.vy);
+      if (sp > maxV) maxV = sp;
+
+      // opacity is level: marks live in their room's current loudness
+      const op = clamp(0.18 + mWarm * 0.72, 0, 1);
+      m.el.style.transform = `translate(${m.x.toFixed(1)}px,${m.y.toFixed(1)}px)`;
+      m.el.style.opacity = (m.bell ? op * 1.15 : op).toFixed(3);
+      if (m.el.style.display !== "block") m.el.style.display = "block";
+    }
+
+    /* --- dup: how many marks are within a hair of the seam --- */
+    let dup = 0;
+    const hair = 1.5 + S.hold * 46;   // the seam widens when you hold
+    for (let i = 0; i < marks.length; i++) {
+      if (Math.abs(marks[i].x - sx) < hair) dup++;
+    }
+    S.dup = dup / Math.max(1, marks.length);
+
+    /* --- eq: the "lock" — equality of level across the seam ---
+       1.0 means both sides are at the same level and the piece is
+       a perfect null. We measure it directly. */
+    S.eq = clamp(1 - Math.abs(coldLvl - warmLvl), 0, 1);
+
+    /* --- HUD --- */
+    vBlend.textContent = String(Math.round(S.t * 999)).padStart(3, "0");
+    vDup.textContent = S.dup.toFixed(2);
+    vEq.textContent = S.eq.toFixed(2);
+    vCold.textContent = (coldLvl * 100).toFixed(1);
+    vWarm.textContent = (warmLvl * 100).toFixed(1);
+    const mx = Math.max(coldLvl, warmLvl);
+    vMax.textContent = "max " + (mx * 100).toFixed(0);
+
+    let state;
+    if (ad < 0.014) state = "null";
+    else if (S.hold > 0.3) state = "mixing";
+    else if (ad < 0.12) state = "between";
+    else state = "apart";
+    vState.textContent = state;
+
+    /* the meter is a real fader: it is cut by each room's live level,
+       and the master level reads whichever side is currently open */
+    mFill.style.height = ((S.coldLvl || 0) * 100).toFixed(1) + "%";
+    mFill.style.top = "0";
+    mFill.style.background = "var(--pale)";
+    if (mWarmFill) {
+      mWarmFill.style.height = ((S.warmLvl || 0) * 100).toFixed(1) + "%";
+      mWarmFill.style.top = "auto";
+      mWarmFill.style.bottom = "0";
+    }
+
+    /* --- pulse: a beat whenever the seam crosses the null --- */
+    const prevD = S._prevD || 0;
+    if (prevD !== 0 && Math.sign(prevD) !== Math.sign(d) && Math.abs(d) < 0.02) {
+      S.lastBeat = now;
+      emitFlat(sx, H * S.py, d);
+      Audio.say();
+    }
+    S._prevD = d;
+
+    /* --- audio follows the seam, always --- */
+    Audio.tune(clamp(d * 2.0, -1, 1));
+
+    /* --- verse: turn over every 11.5s, and on every null crossing --- */
+    if (now - S.lastVerse > 11500) {
+      S.lastVerse = now;
+      S.verseIdx++;
+      setVerse(S.verseIdx);
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- boot ---------- */
+  function boot() {
+    W = window.innerWidth; H = window.innerHeight;
+    buildRooms();
+    buildMarks(56);
+    setVerse(0);
+    S.lastVerse = performance.now();
+    requestAnimationFrame(frame);
+  }
+
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    W = window.innerWidth; H = window.innerHeight;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(boot, 200);
+  });
+
+  boot();
+
+  // gentle ambient drift before first touch, so the piece is alive.
+  // It is consumed inside the render loop so it never fights the fader.
+  const drift = () => {
+    if (!S.initiated) {
+      S.target = 0.5 + Math.sin(performance.now() * 0.00018) * 0.14;
+    }
+    requestAnimationFrame(drift);
+  };
+  requestAnimationFrame(drift);
+
+  window.__crossfade = S;   // for the curious
+})();
+</script>
+</body>
+</html>
