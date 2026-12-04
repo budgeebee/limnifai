@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Pulse Train — a tape for nobody</title>
+<style>
+  :root{
+    --void:#0a0908;
+    --deep:#14110e;
+    --stone:#3a342c;
+    --sand:#8b7f6b;
+    --cream:#efe5d4;
+    --bone:#fffaf0;
+    --ochre:#c8863a;
+    --sienna:#a8582c;
+    --terracotta:#c4693c;
+    --accent:#7fdcc0;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:var(--void);overflow:hidden}
+  body{
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    color:var(--cream);
+    -webkit-font-smoothing:antialiased;
+  }
+  canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+  #veil{
+    position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(ellipse at 50% 60%, rgba(10,9,8,0) 40%, rgba(10,9,8,.55) 78%, rgba(6,5,4,.88) 100%);
+  }
+  .chrome{
+    position:fixed;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    font-size:10.5px;
+    letter-spacing:.18em;
+    text-transform:uppercase;
+    color:rgba(239,229,212,.42);
+    pointer-events:none;
+    white-space:pre;
+    line-height:1.85;
+  }
+  #tl{top:26px;left:28px}
+  #tr{top:26px;right:28px;text-align:right}
+  #bl{bottom:24px;left:28px}
+  #br{bottom:24px;right:28px;text-align:right}
+
+  #title{
+    position:fixed;
+    top:50%;left:50%;
+    transform:translate(-50%,-50%);
+    text-align:center;
+    pointer-events:none;
+    transition:opacity 3.4s ease;
+    z-index:3;
+  }
+  #title h1{
+    font-weight:400;
+    font-size:clamp(26px,4.4vw,54px);
+    letter-spacing:.14em;
+    color:rgba(255,250,240,.92);
+    text-shadow:0 0 40px rgba(200,134,58,.25);
+  }
+  #title p{
+    margin-top:14px;
+    font-size:12.5px;
+    letter-spacing:.22em;
+    text-transform:uppercase;
+    color:rgba(139,127,107,.75);
+    font-family:ui-monospace,Menlo,monospace;
+  }
+  #prose{
+    position:fixed;
+    left:50%;
+    bottom:8.5vh;
+    transform:translateX(-50%);
+    width:min(680px,82vw);
+    text-align:center;
+    font-size:clamp(13px,1.32vw,17px);
+    line-height:1.85;
+    color:rgba(239,229,212,.66);
+    pointer-events:none;
+    transition:opacity 1.9s ease;
+    text-shadow:0 2px 18px rgba(0,0,0,.85);
+  }
+  #hint{
+    position:fixed;
+    left:50%;
+    bottom:3.4vh;
+    transform:translateX(-50%);
+    font-family:ui-monospace,Menlo,monospace;
+    font-size:10px;
+    letter-spacing:.2em;
+    text-transform:uppercase;
+    color:rgba(139,127,107,.34);
+    pointer-events:none;
+    transition:opacity 2.5s ease;
+    white-space:nowrap;
+  }
+  .tag{ color:var(--accent) }
+  .warm{ color:var(--terracotta) }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="veil"></div>
+
+<div id="title">
+  <h1>PULSE TRAIN</h1>
+  <p>a tape for nobody</p>
+</div>
+
+<div class="chrome" id="tl">
+<span id="hdr">TAPE 07 · SIDE A</span>
+<span id="tcount">+000000 TICKS</span>
+</div>
+
+<div class="chrome" id="tr">
+<span id="state">· EMPTY TAPE</span>
+<span id="density">FIELD 00.0%</span>
+</div>
+
+<div class="chrome" id="bl">
+<span id="waiting">WAITING FOR A HAND</span>
+<span id="waves">0 WAVES SPENT</span>
+</div>
+
+<div class="chrome" id="br">
+<span id="lw">LONGEST WHILE 0000</span>
+<span id="meet">KEY: —</span>
+</div>
+
+<div id="prose"></div>
+<div id="hint">hold to pull the seam at the cursor · release to spend a wave · double-click to hand the tape back · r reseeds</div>
+
+<script>
+(() => {
+  "use strict";
+
+  /* ---------------------------------------------------------------------
+     PULSE TRAIN
+     A spiral auto-catalytic reaction-diffusion tape.
+     Two reagents that cannot coexist: A (fuel) and S (spent).
+     A + S -> 2S (spent catalyses its own propagation).
+     There is no rest state. The field is always either arriving or leaving.
+     The seam under your cursor is a real line of source strength, not a mask:
+     it re-injects A at its ticks and eats S at its collapses.
+     Let go, and the line is spent as one wave — you do not get it back.
+     --------------------------------------------------------------------- */
+
+  const cv = document.getElementById("c");
+  const ctx = cv.getContext("2d", { alpha: false });
+
+  const N = 196;          // grid size (square, wrapping)
+  const SUB = 3;          // sim steps per rendered frame
+  const DT = 1;
+
+  let A, S, A2, S2;       // fuel, spent
+  let size = 0, dpr = 1;
+  let img, imgData, buf;
+
+  // ---- interaction state -------------------------------------------------
+  let px = 0.5, py = 0.5;
+  let holding = false;
+  let holdT = 0;          // seconds held
+  let pointerVel = 0;     // normalised velocity magnitude (smoothed)
+  let hasPointer = false; // has a hand ever been here?
+  let moveAccum = 0;
+  let lastX = 0.5, lastY = 0.5;
+  let lastMoveT = 0;
+
+  // ---- piece state -------------------------------------------------------
+  let ticks = 0;          // total clock ticks fired
+  let wavesSpent = 0;
+  let longestWhile = 0;
+  let lastTickT = 0;
+  let tickPhase = 0;      // 0..1 within the run
+  let runLength = 3.0;    // seconds between ticks at rest
+  let tapeSince = 0;
+  let seedT = 0;
+
+  // ---- palette ramp ------------------------------------------------------
+  // reclaimed timber -> ochre -> sienna -> terracotta, with one cold accent
+  const RAMP = [
+    [0.00, [10, 9, 8]],
+    [0.10, [20, 17, 14]],
+    [0.22, [42, 36, 30]],
+    [0.36, [78, 60, 42]],
+    [0.50, [122, 86, 44]],
+    [0.64, [168, 104, 48]],
+    [0.78, [200, 134, 58]],
+    [0.90, [216, 158, 92]],
+    [1.00, [255, 250, 240]]
+  ];
+  const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  function rampLookup(t) {
+    t = clamp01(t);
+    for (let i = 1; i < RAMP.length; i++) {
+      if (t <= RAMP[i][0]) {
+        const [t0, c0] = RAMP[i - 1];
+        const [t1, c1] = RAMP[i];
+        const k = (t - t0) / (t1 - t0 || 1);
+        return [
+          lerp(c0[0], c1[0], k),
+          lerp(c0[1], c1[1], k),
+          lerp(c0[2], c1[2], k)
+        ];
+      }
+    }
+    return RAMP[RAMP.length - 1][1];
+  }
+
+  // precompute a 256-entry LUT so the inner loop is an index, not a search
+  const LUT = new Uint8ClampedArray(256 * 3);
+  (function buildLut() {
+    for (let i = 0; i < 256; i++) {
+      const c = rampLookup(i / 255);
+      LUT[i * 3] = c[0];
+      LUT[i * 3 + 1] = c[1];
+      LUT[i * 3 + 2] = c[2];
+    }
+  })();
+
+  // ---- small helpers -----------------------------------------------------
+  const idx = (x, y) => ((y + N) % N) * N + ((x + N) % N);
+
+  function resetField(mode) {
+    A = new Float32Array(N * N).fill(1);
+    S = new Float32Array(N * N).fill(0);
+    A2 = new Float32Array(N * N);
+    S2 = new Float32Array(N * N);
+    ticks = 0;
+    wavesSpent = 0;
+    longestWhile = 0;
+    holdT = 0;
+    tickPhase = 0;
+    runLength = 3.0;
+    tapeSince = performance.now();
+
+    // a few asymmetric sparks so the first wave has something to argue with
+    const seeds = mode === "sparse" ? 2 : 3 + (Math.random() * 3 | 0);
+    for (let k = 0; k < seeds; k++) {
+      const cx = (Math.random() * 0.72 + 0.14) * N | 0;
+      const cy = (Math.random() * 0.72 + 0.14) * N | 0;
+      const r = 1.6 + Math.random() * 2.2;
+      for (let dy = -6; dy <= 6; dy++) {
+        for (let dx = -6; dx <= 6; dx++) {
+          const d = Math.hypot(dx, dy);
+          if (d > r) continue;
+          const i = idx(cx + dx, cy + dy);
+          S[i] = 1;
+          A[i] = 0.2;
+        }
+      }
+    }
+  }
+
+  // ---- the reaction ------------------------------------------------------
+  // A + S -> 2S, with A replenished at a crawling rate and S decaying slowly.
+  // Wrapping grid, 4-neighbour Laplacian. Deliberately not "physical":
+  // coefficients chosen for visible propagation speed, not chemistry.
+  let tickAmp = 0;        // current seam amplitude (0..1) for the glow readout
+  const SAT = 0.62;       // saturation ceiling: spent material cannot exceed this
+  let satNow = SAT;       // live ceiling, dips briefly on each tick
+
+  function step(sources) {
+    const DA = 0.18, DS = 0.10;
+    const k = 0.062;             // reaction rate
+    const feed = 0.0021;         // slow A replenishment
+    const decay = 0.0062;        // slow S death, so nothing is permanent
+    const bump = tickAmp * 0.55 + pointerVel * 0.35;
+    satNow = SAT * (1 - tickAmp * 0.18);
+    // hard saturating term: the spent lattice cannot exceed a ceiling,
+    // so the frame always keeps a grazing past it
+    const satT = satNow;
+    // excitation zone: the band just behind every front stays hot
+    // longer than it stays full, so the eye sees the burn and not the fuel
+    const EXC = 0.06 + tickAmp * 0.22;
+
+    for (let y = 0; y < N; y++) {
+      const row = y * N;
+      for (let x = 0; x < N; x++) {
+        const i = row + x;
+        let sa = 0, ss = 0, n = 0;
+        for (let oy = -1; oy <= 1; oy++) {
+          for (let ox = -1; ox <= 1; ox++) {
+            if (ox === 0 && oy === 0) continue;
+            const j = idx(x + ox, y + oy);
+            sa += A[j]; ss += S[j]; n++;
+          }
+        }
+        const avgA = sa / n, avgS = ss / n;
+        const a = A[i], s = S[i];
+
+        // reaction: spent catalyses itself at fuel's expense
+        const react = k * Math.pow(a, 1.35) * Math.max(0, s - 0.10) * (1 + bump);
+
+        let na = a + DA * (avgA - a) - react + feed * (1 - a);
+        let ns = s + DS * (avgS - s) + react - decay * s;
+        if (ns > satT) ns = satT + (ns - satT) * 0.35;
+        if (ns < EXC) ns *= 0.986; else ns -= 0.0009;
+
+        if (sources) {
+          const q = sources[i];
+          if (q > 0) {
+            na -= q * 0.085 * Math.min(1, s * 2.2);
+            ns += q * 0.045;
+          }
+        }
+
+        A2[i] = na < 0 ? 0 : na > 1.2 ? 1.2 : na;
+        S2[i] = ns < 0 ? 0 : ns > 1.2 ? 1.2 : ns;
+      }
+    }
+    const tA = A; A = A2; A2 = tA;
+    const tS = S; S = S2; S2 = tS;
+  }
+
+  // ---- the seam: a source line, built once per frame ----------------------
+  let seamBuf = new Float32Array(N * N);
+  let seamActive = false;
+  let seamAngle = 0;      // lean of the seam in radians
+  let seamLean = 0;
+
+  function buildSeam() {
+    seamBuf.fill(0);
+    seamActive = false;
+    if (!hasPointer) return;
+
+    const cx = px * N, cy = py * N;
+    // holding concentrates the line; not holding, it is a wide soft smear
+    const len = (holding ? (0.20 + 0.30 * clamp01(holdT / 1.6)) : 0.26) * N * 0.5;
+    const c = Math.cos(seamAngle), s = Math.sin(seamAngle);
+    // wiggle the line along its own length so it is never a straight edge
+    const wig = 1.4 + 2.6 * clamp01(holdT / 2);
+
+    const steps = Math.ceil(len * 1.4);
+    for (let t = -steps; t <= steps; t++) {
+      const u = t / steps;                     // -1..1 along the line
+      const w = Math.sin(u * Math.PI * 2.4 + performance.now() * 0.0009) * wig
+              + Math.cos(u * 5.1 - performance.now() * 0.0006) * wig * 0.5;
+      const lx = cx + c * t + (-s) * w;
+      const ly = cy + s * t + ( c) * w;
+
+      const radius = holding ? 1.15 + 0.9 * clamp01(holdT / 1.4) : 1.6;
+      const falloff = 1 / (radius * radius);
+      const xi = Math.round(lx), yi = Math.round(ly);
+      const ri = Math.ceil(radius) + 1;
+
+      for (let oy = -ri; oy <= ri; oy++) {
+        for (let ox = -ri; ox <= ri; ox++) {
+          const d2 = ox * ox + oy * oy;
+          if (d2 > radius * radius + 0.4) continue;
+          const i = idx(xi + ox, yi + oy);
+          const v = Math.exp(-d2 * falloff) * (1 - Math.abs(u) * 0.35);
+          if (v > seamBuf[i]) seamBuf[i] = v;
+        }
+      }
+      seamActive = true;
+    }
+  }
+
+  // ---- tick: the clock says move -----------------------------------------
+  function fireTick() {
+    ticks++;
+    tickAmp = 1;
+    runLength = Math.max(0.55, runLength * 0.955);   // ticks accelerate
+    lastTickT = performance.now();
+
+    // a tick is not a source — it is a nudge along the seam, a shove
+    // of spent material outward so the seam keeps moving
+    const cx = px * N, cy = py * N;
+    const c = Math.cos(seamAngle), s = Math.sin(seamAngle);
+    for (let t = -34; t <= 34; t += 2) {
+      const lx = cx + c * t, ly = cy + s * t;
+      const i = idx(Math.round(lx), Math.round(ly));
+      S[i] = Math.min(1.05, S[i] + 0.16);
+    }
+  }
+
+  function spendWave() {
+    // releasing does not delete the line — it pays it out as one wave
+    wavesSpent++;
+    const cx = px * N, cy = py * N;
+    const c = Math.cos(seamAngle), s = Math.sin(seamAngle);
+    for (let t = -N; t <= N; t += 1) {
+      const lx = cx + c * t, ly = cy + s * t;
+      const i = idx(Math.round(lx), Math.round(ly));
+      S[i] = Math.min(1.05, S[i] + 0.42);
+      A[i] = Math.max(0, A[i] - 0.25);
+    }
+    runLength = Math.max(0.7, runLength * 1.18);     // the clock relaxes
+  }
+
+  // ---- HUD ---------------------------------------------------------------
+  const $tcount = document.getElementById("tcount");
+  const $state = document.getElementById("state");
+  const $density = document.getElementById("density");
+  const $waiting = document.getElementById("waiting");
+  const $waves = document.getElementById("waves");
+  const $lw = document.getElementById("lw");
+  const $meet = document.getElementById("meet");
+  const $prose = document.getElementById("prose");
+  const $title = document.getElementById("title");
+  const $hint = document.getElementById("hint");
+
+  const LINES = [
+    "A pulse train is a thing that only exists in motion.",
+    "Every arrival here is just the departure of the last one.",
+    "The tape has no beginning. It has a seam where your hand is.",
+    "Reaction cannot start in a field that has never been burned.",
+    "To hold the line is to keep spending fuel on a shape.",
+    "To let go is to spend the whole line at once.",
+    "The clock accelerates because it wants to be done with you.",
+    "No wave ever passes through this room twice.",
+    "Warmth is just the colour of something spending itself.",
+    "Longest while, read here, is measured in what persisted.",
+    "The green is the seam. Everything else is the fuel.",
+    "Somewhere there is a tape that swallowed its own seam."
+  ];
+  let lineI = 0, lineTimer = 0;
+  function nextLine() {
+    $prose.style.opacity = "0";
+    setTimeout(() => {
+      $prose.textContent = LINES[lineI % LINES.length];
+      lineI++;
+      $prose.style.opacity = "0.66";
+    }, 700);
+  }
+
+  // ---- resize ------------------------------------------------------------
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth, h = window.innerHeight;
+    size = Math.max(w, h);
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+    cv.style.width = w + "px";
+    cv.style.height = h + "px";
+
+    // offscreen playback buffer at grid resolution
+    img = ctx.createImageData(N, N);
+    imgData = img.data;
+    buf = document.createElement("canvas");
+    buf.width = N; buf.height = N;
+  }
+
+  // ---- pointer -----------------------------------------------------------
+  function toGrid(e) {
+    const w = window.innerWidth, h = window.innerHeight;
+    return { x: e.clientX / w, y: e.clientY / h };
+  }
+
+  window.addEventListener("pointermove", e => {
+    const p = toGrid(e);
+    const dx = p.x - lastX, dy = p.y - lastY;
+    const d = Math.hypot(dx, dy);
+    hasPointer = true;
+    moveAccum += d;
+    lastX = p.x; lastY = p.y;
+    px = clamp01(p.x); py = clamp01(p.y);
+    // the seam leans off the direction of travel
+    if (d > 0.0025) {
+      const target = Math.atan2(dy, dx) + Math.PI / 2;
+      // unwrap toward the target
+      let diff = target - seamLean;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      seamLean += diff * 0.14;
+    }
+  }, { passive: true });
+
+  window.addEventListener("pointerdown", e => {
+    holding = true;
+    hasPointer = true;
+    holdT = 0;
+    const p = toGrid(e);
+    px = clamp01(p.x); py = clamp01(p.y);
+    lastX = p.x; lastY = p.y;
+    runLength = Math.max(0.9, runLength * 0.72);   // touching speeds the clock
+    $hint.style.opacity = "0";
+  });
+
+  window.addEventListener("pointerup", () => {
+    if (!holding) return;
+    holding = false;
+    if (holdT > 0.35) spendWave();
+    holdT = 0;
+  });
+
+  window.addEventListener("pointercancel", () => { holding = false; holdT = 0; });
+
+  window.addEventListener("dblclick", () => {
+    resetField(Math.random() < 0.5 ? "sparse" : "rich");
+    $state.textContent = "· TAPE REWOUND";
+  });
+
+  window.addEventListener("keydown", e => {
+    const k = e.key.toLowerCase();
+    if (k === "r") { resetField("rich"); $state.textContent = "· RESEEDED"; }
+    if (k === " ") { e.preventDefault(); fireTick(); }
+    if (k === "arrowleft" || k === "arrowright") {
+      const s = k === "arrowleft" ? -1 : 1;
+      px = clamp01(px + s * 0.012);
+      if (s > 0) seamAngle += 0.05;
+    }
+  });
+
+  window.addEventListener("resize", resize);
+
+  // ---- main loop ---------------------------------------------------------
+  let last = performance.now();
+  let t0 = last;
+  let tickAcc = 0;
+  let density = 0;
+  let frames = 0;
+
+  function draw() {
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    const tsec = (now - t0) / 1000;
+
+    // pointer velocity decays so a still hand is a still seam
+    if (now - lastMoveT > 60) { pointerVel *= 0.90; }
+    lastMoveT = now;
+    pointerVel = lerp(pointerVel, clamp01(moveAccum * 7), 0.22);
+    moveAccum *= 0.55;
+
+    if (holding) holdT += dt;
+
+    // the seam oscillates its own lean slowly even when the hand is still
+    seamAngle = seamLean + Math.sin(tsec * 0.23) * 0.10 + Math.sin(tsec * 0.071) * 0.16;
+
+    // the clock: accelerates with attention, relaxes when let alone
+    tickAcc += dt;
+    if (tickAcc >= runLength) {
+      tickAcc = 0;
+      fireTick();
+    }
+    tickAmp *= 0.90;
+
+    buildSeam();
+
+    for (let s = 0; s < SUB; s++) step(seamActive ? seamBuf : null);
+
+    // ---- paint ------------------------------------------------------------
+    density = 0;
+    for (let i = 0, j = 0; i < N * N; i++, j += 4) {
+      const s = S[i], a = A[i];
+      // "spent" is the luminous channel; fuel is the cold ground
+      // a freshly burnt cell glows; a starving cell goes dark
+      // glow is the reaction *front*, not the spent material:
+      // burnt cells cool fast, so brightness traces the advancing edge
+      const fresh = s * (1 - s / (satNow + 0.02));
+      const heat = clamp01((s - 0.05) * 1.6);
+      const lum = clamp01((heat * 0.34 + fresh * 1.55) * (0.72 + 0.28 * a));
+      density += s;
+      const q = (lum * 255) | 0;
+      const o = q * 3;
+      imgData[j]     = LUT[o];
+      imgData[j + 1] = LUT[o + 1];
+      imgData[j + 2] = LUT[o + 2];
+      imgData[j + 3] = 255;
+    }
+    density = density / (N * N);
+
+    // accent: trace the seam in cold green, 1px at grid scale
+    if (seamActive) {
+      for (let y = 0; y < N; y++) {
+        for (let x = 0; x < N; x++) {
+          const v = seamBuf[y * N + x];
+          if (v < 0.55) continue;
+          const j = (y * N + x) * 4;
+          const mix = clamp01((v - 0.55) / 0.45) * (holding ? 0.85 : 0.34);
+          imgData[j]     = lerp(imgData[j], 127, mix);
+          imgData[j + 1] = lerp(imgData[j + 1], 220, mix);
+          imgData[j + 2] = lerp(imgData[j + 2], 192, mix);
+        }
+      }
+    }
+
+    buf.getContext("2d").putImageData(img, 0, 0);
+
+    const w = cv.width, h = cv.height;
+    // imageSmoothingEnabled gives the soft, chemical bleed between cells
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    // cover the viewport with the square field
+    const side = Math.max(w, h);
+    const ox = (w - side) / 2, oy = (h - side) / 2;
+    ctx.fillStyle = "#0a0908";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(buf, ox, oy, side, side);
+
+    // ---- HUD text --------------------------------------------------------
+    frames++;
+    if (frames % 6 === 0) {
+      $tcount.textContent = "+" + String(ticks).padStart(6, "0") + " TICKS";
+      $density.textContent = "FIELD " + (density * 100).toFixed(1) + "%";
+      $waves.textContent = wavesSpent + (wavesSpent === 1 ? " WAVE SPENT" : " WAVES SPENT");
+      longestWhile = Math.max(longestWhile, holding ? holdT : 0);
+      $lw.textContent = "LONGEST WHILE " + String(Math.round(longestWhile * 1000)).padStart(4, "0") + "ms";
+      $meet.textContent = "KEY: " + (seamActive ? (holding ? "SEAM HELD" : "SEAM IDLE") : "—");
+
+      const elapsed = ((now - tapeSince) / 1000);
+      const mm = String(Math.floor(elapsed / 60)).padStart(2, "0");
+      const ss = String(Math.floor(elapsed % 60)).padStart(2, "0");
+      document.getElementById("hdr").textContent =
+        "TAPE " + String(7 + wavesSpent).padStart(2, "0") + " · SIDE A " + mm + ":" + ss;
+
+      if (density > 0.42) $state.textContent = "· SATURATING";
+      else if (density > 0.16) $state.textContent = "· CLEARING";
+      else if (density > 0.045) $state.textContent = "· ARRIVING";
+      else $state.textContent = holderState();
+
+      $waiting.textContent = holding
+        ? (holdT > 1.6 ? "HOLDING — LINE IS OWED" : "HOLDING")
+        : (wavesSpent ? "AWAITING A HAND" : "WAITING FOR A HAND");
+    }
+
+    if (now - lineTimer > 8600) { lineTimer = now; nextLine(); }
+
+    if (now - t0 > 4200) $title.style.opacity = "0";
+    if (now - t0 > 30000) $hint.style.opacity = "0";
+
+    requestAnimationFrame(draw);
+  }
+
+  function holderState() {
+    if (ticks === 0) return "· EMPTY TAPE";
+    if (ticks < 4) return "· CRAWLING";
+    return "· TRAIN RUNNING";
+  }
+
+  // ---- boot --------------------------------------------------------------
+  resize();
+  resetField("rich");
+  nextLine();
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

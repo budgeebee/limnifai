@@ -418,5 +418,9 @@
   {
     "file": "crossfade.html",
     "title": "Crossfade"
+  },
+  {
+    "file": "pulse-train.html",
+    "title": "Pulse Train"
   }
 ]
