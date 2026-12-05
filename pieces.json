@@ -422,5 +422,9 @@
   {
     "file": "pulse-train.html",
     "title": "Pulse Train"
+  },
+  {
+    "file": "rendezvous.html",
+    "title": "Rendezvous"
   }
 ]

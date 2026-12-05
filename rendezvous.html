@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Rendezvous</title>
+<style>
+  :root{
+    --void:#00060c; --deep:#01101c; --gulf:#06263a; --steel:#0e4460;
+    --pale:#7ba4c4; --ice:#b8d4e8; --silver:#d4e2ee; --white:#eef6fc;
+    --signal:#ffb56b;
+  }
+  *{ margin:0; padding:0; box-sizing:border-box; }
+  html,body{ height:100%; overflow:hidden; background:var(--void); }
+  body{ font-family: ui-monospace, "SF Mono", Menlo, monospace; color:var(--pale);
+        -webkit-font-smoothing:antialiased; cursor:crosshair; }
+  #sky{ position:fixed; inset:0; display:block; width:100vw; height:100vh; }
+
+  .chrome{ position:fixed; z-index:5; font-size:10px; letter-spacing:.14em;
+           text-transform:uppercase; color:rgba(184,212,232,.55); pointer-events:none;
+           line-height:1.9; }
+  .tl{ top:22px; left:24px; }
+  .tr{ top:22px; right:24px; text-align:right; }
+  .bl{ bottom:22px; left:24px; }
+  .br{ bottom:22px; right:24px; text-align:right; }
+  .val{ color:var(--silver); }
+  .warm{ color:var(--signal); }
+  .dim{ color:rgba(123,164,196,.4); }
+
+  .bar{ display:inline-block; width:96px; height:1px; background:rgba(123,164,196,.18);
+        position:relative; vertical-align:middle; margin-left:8px; }
+  .bar i{ position:absolute; left:0; top:-1px; height:3px; background:var(--ice);
+          transition:background .4s; }
+
+  #prose{ position:fixed; left:50%; bottom:15vh; transform:translateX(-50%);
+          width:min(560px, 74vw); text-align:center; z-index:4; pointer-events:none;
+          font-size:clamp(11px, 1.15vw, 14px); line-height:2.05; letter-spacing:.055em;
+          color:rgba(212,226,238,.0); transition:color 1.6s ease; font-weight:300; }
+  #prose.on{ color:rgba(212,226,238,.72); }
+  #prose .who{ display:block; margin-top:14px; font-size:9px; letter-spacing:.3em;
+               text-transform:uppercase; color:rgba(255,181,107,0); transition:color 1.6s ease .6s; }
+  #prose.on .who{ color:rgba(255,181,107,.5); }
+
+  #hint{ position:fixed; left:50%; transform:translateX(-50%); bottom:5.5vh;
+         font-size:9px; letter-spacing:.28em; text-transform:uppercase;
+         color:rgba(123,164,196,.28); z-index:6; transition:opacity 1.2s; text-align:center;
+         pointer-events:none; white-space:nowrap; }
+  #hint.gone{ opacity:0; }
+  #intent{ position:fixed; left:50%; top:50%; transform:translate(-50%,-50%);
+           width:min(420px,80vw); text-align:center; z-index:7; pointer-events:none;
+           font-size:clamp(12px,1.2vw,15px); letter-spacing:.2em; text-transform:uppercase;
+           line-height:2.4; color:rgba(184,212,232,.85); transition:opacity 1.4s; }
+  #intent b{ display:block; font-weight:400; color:var(--signal); letter-spacing:.42em;
+             font-size:10px; margin-bottom:16px; }
+  #intent .sub{ font-size:9px; letter-spacing:.3em; color:rgba(123,164,196,.45);
+                margin-top:20px; }
+  #intent.out{ opacity:0; }
+  .scan{ position:fixed; inset:0; z-index:3; pointer-events:none;
+         background:repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 1px, transparent 1px 3px);
+         mix-blend-mode:multiply; opacity:.5; }
+  .vig{ position:fixed; inset:0; z-index:2; pointer-events:none;
+        background:radial-gradient(ellipse at 50% 50%, transparent 42%, rgba(0,3,6,.72) 100%); }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<div class="scan"></div>
+<div class="vig"></div>
+
+<div id="intent"><b>A Rendezvous</b>two craft, one window<br>you are the light they steer by<span class="sub">move to wave · hold to hold</span></div>
+
+<div class="chrome tl">
+  <div>CYCLE <span class="val" id="cyc">00</span></div>
+  <div class="dim" id="phase">acquisition</div>
+</div>
+<div class="chrome tr">
+  <div>RANGE <span class="val" id="rng">—</span> KM</div>
+  <div>CLOSING <span class="val" id="close">—</span></div>
+</div>
+<div class="chrome bl">
+  <div>A <span class="val" id="ta">0.00</span><span class="bar"><i id="ba"></i></span></div>
+  <div>B <span class="val" id="tb">0.00</span><span class="bar"><i id="bb"></i></span></div>
+</div>
+<div class="chrome br">
+  <div>SEPARATION <span class="val" id="sep">—</span></div>
+  <div>HOLD <span class="val" id="hold">0%</span></div>
+</div>
+
+<div id="prose"><span id="line"></span><span class="who" id="who"></span></div>
+<div id="hint">wave to be seen · hold to commit</div>
+
+<script>
+(() => {
+'use strict';
+
+const cv = document.getElementById('sky');
+const ctx = cv.getContext('2d', { alpha:false });
+let W = 0, H = 0, DPR = 1;
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = Math.floor(W * DPR); cv.height = Math.floor(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize);
+
+// ---------------------------------------------------------------- palette
+const COL = {
+  void:'#00060c', deep:'#01101c', gulf:'#06263a', steel:'#0e4460',
+  pale:'#7ba4c4', ice:'#b8d4e8', silver:'#d4e2ee', white:'#eef6fc',
+  signal:'#ffb56b'
+};
+function rgba(hex, a){
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`;
+}
+
+// ---------------------------------------------------------------- pointer
+const P = { x:0, y:0, px:0, py:0, vx:0, vy:0, hold:0, down:false, idle:0, lastMove:0 };
+window.addEventListener('pointermove', e => {
+  P.px = P.x; P.py = P.y;
+  P.x = e.clientX; P.y = e.clientY;
+  if (P.lastMove === 0){ P.px = P.x; P.py = P.y; }
+  P.idle = 0; P.lastMove = performance.now();
+  hideIntent();
+});
+window.addEventListener('pointerdown', e => { P.down = true; hideIntent(); });
+window.addEventListener('pointerup',   () => { P.down = false; });
+window.addEventListener('pointercancel', () => { P.down = false; });
+
+let intentGone = false;
+function hideIntent(){
+  if (intentGone) return;
+  intentGone = true;
+  const el = document.getElementById('intent');
+  el.classList.add('out');
+  setTimeout(() => el.style.display = 'none', 1500);
+}
+setTimeout(hideIntent, 7200);
+
+// ---------------------------------------------------------------- sim state
+const CYCLE_LEN = 17.5;           // seconds per approach cycle
+const GATE = 0.135;               // fraction of cycle width that counts as passage
+let t0 = performance.now();
+let cycle = 0;
+let phase = 'acquisition';
+let lastPhase = '';
+let minSep = 9.9;                 // closest approach this cycle
+let everPassed = false;
+let passedThisCycle = false;
+let cycleSepHistory = [];
+let thrustWarm = 0;               // long-lived warmth from a thrust
+
+const HULL_A = []; // trail history for craft A
+const HULL_B = [];
+const MAXTRAIL = 74;
+const MOTES = [];
+const PINGS = [];
+
+// ---------------------------------------------------------------- craft model
+// Each craft "wants" to rendezvous. They approach on different clocks, and the
+// player's pointer is the only common reference — a tug of light they both steer by.
+const craftA = { x:0, y:0, vx:0, vy:0, side:-1, lag:0.00, emit:0, facing:0 };
+const craftB = { x:0, y:0, vx:0, vy:0, side: 1, lag:0.62, emit:0, facing:0 };
+
+function targetFor(frac, side){
+  // elliptical path: two bodies orbiting a shared, unseen centre
+  const a = Math.min(W,H) * (0.30 + 0.06*Math.sin(frac*Math.PI*2));
+  const b = Math.min(W,H) * 0.19;
+  const ang = frac * Math.PI * 2 * side + Math.PI*0.5;
+  // pull path toward the pointer's normalised position, gently
+  const px = (P.x / Math.max(1,W) - 0.5) * 2;   // -1..1
+  const py = (P.y / Math.max(1,H) - 0.5) * 2;
+  const cx = W*0.5 + px * W*0.075;
+  const cy = H*0.5 + py * H*0.075;
+  return {
+    x: cx + Math.cos(ang) * a,
+    y: cy + Math.sin(ang) * b * 0.72 + Math.sin(ang*2.3)*b*0.10
+  };
+}
+
+function sepNorm(){
+  const d = Math.hypot(craftA.x-craftB.x, craftA.y-craftB.y);
+  const maxD = Math.hypot(W, H) * 0.5;
+  return Math.max(0, Math.min(1, d / maxD));
+}
+
+// ---------------------------------------------------------------- text
+const LINES = [
+  ['We will never arrive at the same instant.', 'craft a'],
+  ['One of us is always a little late — that is the meeting.', 'craft b'],
+  ['Close enough to see, never close enough to touch.', 'craft a'],
+  ['The window is open only while we are both wrong.', 'craft b'],
+  ['I aimed at where you were. You aimed at where I would be.', 'craft a'],
+  ['Every correction we make moves the other one away.', 'craft b'],
+  ['Hold still and I will come to you.', 'craft a'],
+  ['Do not hold still. I cannot find a still thing.', 'craft b'],
+  ['Rendezvous is a verb wearing a noun.', 'craft a'],
+  ['We are each other\u2019s best approximation of home.', 'craft b'],
+  ['The gap is not the failure. The gap is the event.', 'craft a'],
+  ['Signal received. Signal received. Signal received.', 'craft b']
+];
+let lineIdx = 0, lineTimer = 0, lineOn = false;
+const elLine = document.getElementById('line');
+const elWho = document.getElementById('who');
+const elProse = document.getElementById('prose');
+
+function nextLine(){
+  const [txt, who] = LINES[lineIdx % LINES.length];
+  lineIdx++;
+  elProse.classList.remove('on');
+  setTimeout(() => {
+    elLine.textContent = txt;
+    elWho.textContent = who;
+    elProse.classList.add('on');
+  }, 620);
+  lineOn = true;
+}
+
+// ---------------------------------------------------------------- motes
+function seedMotes(){
+  MOTES.length = 0;
+  const n = Math.round((W*H) / 26000);
+  for (let i=0;i<n;i++){
+    MOTES.push({
+      x: Math.random()*W, y: Math.random()*H,
+      vx: (Math.random()-0.5)*0.06, vy: (Math.random()-0.5)*0.06,
+      r: 0.4 + Math.random()*1.1,
+      a: 0.06 + Math.random()*0.30,
+      ph: Math.random()*Math.PI*2,
+      twin: Math.random() < 0.5 ? 0 : 1
+    });
+  }
+}
+
+// ---------------------------------------------------------------- render
+let last = performance.now();
+let now = 0;
+
+function frame(ms){
+  const dt = Math.min(0.05, (ms - last) / 1000);
+  last = ms; now = ms;
+
+  // ---- pointer velocity / hold
+  P.vx = (P.x - P.px); P.vy = (P.y - P.py);
+  const speed = Math.min(1, Math.hypot(P.vx, P.vy) / 26);
+  if (P.down) P.hold = Math.min(1, P.hold + dt * 0.85);
+  else        P.hold = Math.max(0, P.hold - dt * 0.55);
+  thrustWarm = Math.max(0, thrustWarm - dt * 0.45);
+
+  const cycPos = ((now - t0) / 1000) / CYCLE_LEN;   // 0..inf
+  const frac = cycPos % 1;
+  const thisCycle = Math.floor(cycPos);
+  if (thisCycle !== cycle){
+    cycle = thisCycle;
+    if (!passedThisCycle && cycle > 0){
+      // a cycle that ended without passage: the crafts drift apart, log it
+    }
+    minSep = 9.9; passedThisCycle = false;
+    cycleSepHistory = [];
+  }
+
+  // ---- craft intent: they lag the ideal path by their own amount;
+  // pointer hold *reduces* lag (they commit), fast waving *increases* it (they flinch)
+  const holdPull = P.hold * 0.055;
+  craftA.lag += ((0.02 + speed*0.06) - holdPull - craftA.lag) * dt * 0.6;
+  craftB.lag += ((0.72 + speed*0.05) - holdPull - craftB.lag) * dt * 0.6;
+  craftA.lag = Math.max(0, Math.min(0.9, craftA.lag));
+  craftB.lag = Math.max(0, Math.min(0.9, craftB.lag));
+
+  const tA = targetFor((frac - craftA.lag + 4) % 1, craftA.side);
+  const tB = targetFor((frac - craftB.lag + 4) % 1, craftB.side);
+
+  // spring-in to target (soft) — they never quite reach
+  const kSp = 2.1, kDamp = 0.86;
+  craftA.vx = craftA.vx * kDamp + (tA.x - craftA.x) * kSp * dt;
+  craftA.vy = craftA.vy * kDamp + (tA.y - craftA.y) * kSp * dt;
+  craftB.vx = craftB.vx * kDamp + (tB.x - craftB.x) * kSp * dt;
+  craftB.vy = craftB.vy * kDamp + (tB.y - craftB.y) * kSp * dt;
+  craftA.x += craftA.vx; craftA.y += craftA.vy;
+  craftB.x += craftB.vx; craftB.y += craftB.vy;
+
+  // facing
+  craftA.facing = Math.atan2(craftA.vy, craftA.vx) + Math.PI/2;
+  craftB.facing = Math.atan2(craftB.vy, craftB.vx) + Math.PI/2;
+
+  // ---- separation & the window
+  const sep = sepNorm();
+  minSep = Math.min(minSep, sep);
+  cycleSepHistory.push(sep); if (cycleSepHistory.length > 220) cycleSepHistory.shift();
+  const inGate = sep < GATE;
+
+  if (inGate && !passedThisCycle){
+    passedThisCycle = true; everPassed = true;
+    // emit a ping between them at the midpoint
+    PINGS.push({
+      x:(craftA.x+craftB.x)/2, y:(craftA.y+craftB.y)/2,
+      t:0, life:1.9
+    });
+    thrustWarm = 1;
+    document.getElementById('sep').classList.add('warm');
+    setTimeout(()=>document.getElementById('sep').classList.remove('warm'), 1400);
+  }
+  if (!inGate){
+    document.getElementById('sep').classList.remove('warm');
+  }
+
+  // phase word
+  const closing = cycleSepHistory.length > 6
+    ? (cycleSepHistory[cycleSepHistory.length-1] - cycleSepHistory[Math.max(0,cycleSepHistory.length-8)]) : 0;
+  if (P.hold > 0.5) phase = 'holding';
+  else if (inGate) phase = 'passage';
+  else if (closing < -0.0025) phase = 'closing';
+  else if (closing >  0.0025) phase = 'opening';
+  else phase = 'acquisition';
+
+  // ---- trails
+  if (ms - craftA.emit > 14){ craftA.emit = ms; HULL_A.push({x:craftA.x,y:craftA.y,a:1}); if (HULL_A.length>MAXTRAIL) HULL_A.shift(); }
+  if (ms - craftB.emit > 14){ craftB.emit = ms; HULL_B.push({x:craftB.x,y:craftB.y,a:1}); if (HULL_B.length>MAXTRAIL) HULL_B.shift(); }
+
+  // ---- motes advection toward the midpoint
+  const mx = (craftA.x+craftB.x)/2, my = (craftA.y+craftB.y)/2;
+  for (const m of MOTES){
+    const dx = mx-m.x, dy = my-m.y, d2 = dx*dx+dy*dy;
+    const pull = 240 / (d2 + 9000);
+    m.vx += dx * pull * 0.02 * (1 + thrustWarm*1.6);
+    m.vy += dy * pull * 0.02 * (1 + thrustWarm*1.6);
+    // pointer repel
+    const px = m.x-P.x, py = m.y-P.y, pd2 = px*px+py*py;
+    if (pd2 < 24000){
+      const pr = (24000-pd2)/24000;
+      m.vx += (px/Math.sqrt(pd2+1)) * pr * 0.30;
+      m.vy += (py/Math.sqrt(pd2+1)) * pr * 0.30;
+    }
+    m.vx *= 0.986; m.vy *= 0.986;
+    m.vx += Math.sin(now*0.0004 + m.ph)*0.006;
+    m.vy += Math.cos(now*0.00037 + m.ph*1.3)*0.006;
+    m.x += m.vx; m.y += m.vy;
+    if (m.x<-20) m.x=W+20; if (m.x>W+20) m.x=-20;
+    if (m.y<-20) m.y=H+20; if (m.y>H+20) m.y=-20;
+  }
+
+  // ---- pings
+  for (let i=PINGS.length-1;i>=0;i--){
+    PINGS[i].t += dt;
+    if (PINGS[i].t > PINGS[i].life) PINGS.splice(i,1);
+  }
+
+  // ---- DRAW
+  // background: a slow vertical gradient that breathes between gulf and void
+  const breath = 0.5 + 0.5*Math.sin(now*0.00019);
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0, COL.void);
+  g.addColorStop(0.42 + breath*0.10, COL.deep);
+  g.addColorStop(0.80, rgba(COL.gulf, 0.55 + breath*0.22));
+  g.addColorStop(1, COL.void);
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+  // faint equatorial haze band — the plane they approach along
+  const hz = ctx.createLinearGradient(0,H*0.5-90,0,H*0.5+90);
+  hz.addColorStop(0,'rgba(14,68,96,0)');
+  hz.addColorStop(0.5,`rgba(14,68,96,${0.16 + (1-sep)*0.20})`);
+  hz.addColorStop(1,'rgba(14,68,96,0)');
+  ctx.fillStyle = hz; ctx.fillRect(0,H*0.5-90,W,180);
+
+  // starfield motes
+  for (const m of MOTES){
+    const tw = 0.55 + 0.45*Math.sin(now*0.0016 + m.ph);
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, m.r, 0, Math.PI*2);
+    ctx.fillStyle = rgba(m.twin ? COL.pale : COL.ice, m.a*tw);
+    ctx.fill();
+  }
+
+  // the centre mark: a dashed ring that tightens with separation
+  if (everPassed || minSep < 0.4){
+    const ringR = Math.min(W,H)*(0.055 + sep*0.16);
+    ctx.save();
+    ctx.setLineDash([2, 9]);
+    ctx.lineDashOffset = -now*0.012;
+    ctx.strokeStyle = rgba(COL.pale, 0.13 + (1-sep)*0.16);
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(W/2, H/2, ringR, 0, Math.PI*2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // pings (window crossings)
+  for (const p of PINGS){
+    const k = p.t / p.life;
+    for (let r=0;r<3;r++){
+      const rr = 6 + k*(180 + r*60);
+      ctx.beginPath(); ctx.arc(p.x, p.y, rr, 0, Math.PI*2);
+      ctx.strokeStyle = rgba(COL.signal, (1-k)*0.55*(1-r*0.28));
+      ctx.lineWidth = 1.1 - r*0.25;
+      ctx.stroke();
+    }
+    // a thin tether that flashes between them
+    ctx.beginPath();
+    ctx.moveTo(craftA.x, craftA.y); ctx.lineTo(craftB.x, craftB.y);
+    ctx.strokeStyle = rgba(COL.signal, (1-k)*0.30);
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+  }
+
+  // trails
+  drawTrail(HULL_A, COL.ice);
+  drawTrail(HULL_B, COL.ice);
+
+  // transient connect line, always faint
+  ctx.beginPath();
+  ctx.moveTo(craftA.x, craftA.y); ctx.lineTo(craftB.x, craftB.y);
+  ctx.strokeStyle = rgba(COL.steel, 0.30 + (1-sep)*0.25);
+  ctx.lineWidth = 0.6;
+  ctx.setLineDash([1,5]); ctx.lineDashOffset = now*0.02;
+  ctx.stroke(); ctx.setLineDash([]);
+
+  // the two craft
+  drawCraft(craftA, 1);
+  drawCraft(craftB, 1);
+
+  // pointer lamp (the thing they steer by)
+  drawLamp();
+
+  // HUD
+  updateHUD(sep, closing, speed);
+
+  requestAnimationFrame(frame);
+}
+
+function drawTrail(trail, color){
+  if (trail.length < 2) return;
+  for (let i=1;i<trail.length;i++){
+    const p0 = trail[i-1], p1 = trail[i];
+    const k = i / trail.length;
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
+    ctx.strokeStyle = rgba(color, k*k*0.22);
+    ctx.lineWidth = 0.6 + k*0.9;
+    ctx.stroke();
+  }
+}
+
+function drawCraft(c, alpha){
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  ctx.rotate(c.facing);
+
+  // glow
+  const grd = ctx.createRadialGradient(0,0,0,0,0,34);
+  grd.addColorStop(0, rgba(COL.ice, 0.34*alpha));
+  grd.addColorStop(0.45, rgba(COL.pale, 0.10*alpha));
+  grd.addColorStop(1, rgba(COL.pale, 0));
+  ctx.fillStyle = grd;
+  ctx.beginPath(); ctx.arc(0,0,34,0,Math.PI*2); ctx.fill();
+
+  // hull: an elongated diamond, drawn as hairlines
+  ctx.strokeStyle = rgba(COL.silver, 0.85*alpha);
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(0,-11); ctx.lineTo(5,-1); ctx.lineTo(3,9); ctx.lineTo(0,12);
+  ctx.lineTo(-3,9); ctx.lineTo(-5,-1); ctx.closePath();
+  ctx.stroke();
+
+  // inner axis
+  ctx.strokeStyle = rgba(COL.ice, 0.35*alpha);
+  ctx.beginPath(); ctx.moveTo(0,-7); ctx.lineTo(0,7); ctx.stroke();
+
+  // exhausts: two soft plumes behind
+  for (const side of [-1,1]){
+    const flick = 0.5 + 0.5*Math.sin(now*0.02 + c.side + side);
+    ctx.beginPath();
+    ctx.arc(side*2.2, 11 + flick*3, 1.5, 0, Math.PI*2);
+    ctx.fillStyle = rgba(COL.ice, 0.55*flick*alpha);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawLamp(){
+  const r = 12 + P.hold*26;
+  const grd = ctx.createRadialGradient(P.x,P.y,0,P.x,P.y,r*3.2);
+  grd.addColorStop(0, rgba(COL.white, 0.20 + P.hold*0.30));
+  grd.addColorStop(0.30, rgba(COL.ice, 0.09 + P.hold*0.16));
+  grd.addColorStop(1, rgba(COL.ice, 0));
+  ctx.fillStyle = grd;
+  ctx.beginPath(); ctx.arc(P.x,P.y,r*3.2,0,Math.PI*2); ctx.fill();
+
+  ctx.beginPath(); ctx.arc(P.x,P.y,1.6 + P.hold*2.2, 0, Math.PI*2);
+  ctx.fillStyle = rgba(COL.white, 0.9);
+  ctx.fill();
+
+  if (P.hold > 0.03){
+    ctx.beginPath();
+    ctx.arc(P.x,P.y, r, 0, Math.PI*2);
+    ctx.strokeStyle = rgba(COL.signal, 0.22 + P.hold*0.5);
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+  }
+}
+
+// ---------------------------------------------------------------- HUD
+const elCyc = document.getElementById('cyc');
+const elPhase = document.getElementById('phase');
+const elRng = document.getElementById('rng');
+const elClose = document.getElementById('close');
+const elTa = document.getElementById('ta');
+const elTb = document.getElementById('tb');
+const elBa = document.getElementById('ba');
+const elBb = document.getElementById('bb');
+const elSep = document.getElementById('sep');
+const elHold = document.getElementById('hold');
+
+function updateHUD(sep, closing, speed){
+  elCyc.textContent = String(cycle).padStart(2,'0');
+  elPhase.textContent = phase;
+  elRng.textContent = (sep * 48).toFixed(1);
+  elClose.textContent = (closing >= 0 ? '+' : '') + (closing*1000).toFixed(1);
+  elClose.style.color = closing < -0.0025 ? COL.silver : 'rgba(184,212,232,.55)';
+
+  // A/B thrust meters: hold fills both from opposite ends
+  const ta = Math.min(1, P.hold * 0.8 + speed*0.2 + 0.04*Math.sin(now*0.002));
+  const tb = Math.min(1, P.hold * 0.72 + (1-speed)*0.14 + 0.04*Math.cos(now*0.0018));
+  elTa.textContent = ta.toFixed(2);
+  elTb.textContent = tb.toFixed(2);
+  elBa.style.width = (ta*96).toFixed(0)+'px';
+  elBb.style.width = (tb*96).toFixed(0)+'px';
+  elBa.style.background = ta > 0.7 ? COL.signal : COL.ice;
+  elBb.style.background = tb > 0.7 ? COL.signal : COL.ice;
+
+  elSep.textContent = sep.toFixed(3);
+  elHold.textContent = Math.round(P.hold*100)+'%';
+}
+
+// ---------------------------------------------------------------- loop bits
+function lineLoop(){
+  lineTimer += 100;
+  if (lineTimer > 11500){ lineTimer = 0; nextLine(); }
+}
+setInterval(lineLoop, 100);
+
+window.addEventListener('keydown', e => {
+  if (e.key === 'r' || e.key === 'R'){
+    t0 = performance.now(); cycle = 0; minSep = 9.9; everPassed = false;
+    HULL_A.length = 0; HULL_B.length = 0; PINGS.length = 0;
+    craftA.x = W*0.18; craftA.y = H*0.38;
+    craftB.x = W*0.82; craftB.y = H*0.62;
+  }
+});
+
+// ---------------------------------------------------------------- boot
+resize();
+seedMotes();
+craftA.x = W*0.18; craftA.y = H*0.38;
+craftB.x = W*0.82; craftB.y = H*0.62;
+window.addEventListener('resize', () => { resize(); seedMotes(); });
+nextLine();
+requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>
