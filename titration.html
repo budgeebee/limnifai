@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Titration</title>
+<style>
+  :root{
+    --ink:#05070a;
+    --deep:#0b1016;
+    --slate:#243243;
+    --ice:#b8d4e8;
+    --silver:#d4e2ee;
+    --white:#eef6fc;
+    --violet:#a08cf0;
+    --lav:#c9b8f2;
+    --bleed:#68d4c4;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0;padding:0;height:100%;overflow:hidden;
+    background:var(--ink);
+    color:var(--silver);
+    font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    -webkit-font-smoothing:antialiased;
+    cursor:crosshair;
+    touch-action:none;
+  }
+  #stage{position:fixed;inset:0;width:100%;height:100%;display:block;}
+
+  .hud{
+    position:fixed;
+    font-size:10px;
+    letter-spacing:.18em;
+    text-transform:uppercase;
+    color:var(--ice);
+    opacity:.5;
+    pointer-events:none;
+    user-select:none;
+    line-height:1.9;
+    white-space:pre;
+    text-shadow:0 0 12px rgba(5,7,10,.9);
+  }
+  #hud-tl{top:18px;left:20px;}
+  #hud-tr{top:18px;right:20px;text-align:right;}
+  #hud-bl{bottom:18px;left:20px;}
+  #hud-br{bottom:18px;right:20px;text-align:right;}
+
+  .val{color:var(--white);opacity:.95;}
+  .key{opacity:.45;}
+
+  #state{
+    position:fixed;
+    left:50%;bottom:16px;
+    transform:translateX(-50%);
+    font-size:9px;
+    letter-spacing:.5em;
+    text-transform:uppercase;
+    color:var(--ice);
+    opacity:.34;
+    pointer-events:none;
+    user-select:none;
+    white-space:nowrap;
+    text-align:center;
+  }
+
+  #veil{
+    position:fixed;
+    left:0;right:0;bottom:8vh;
+    text-align:center;
+    pointer-events:none;
+    user-select:none;
+    padding:0 8vw;
+  }
+  #veil p{
+    margin:0;
+    font-size:clamp(11px,1.25vw,15px);
+    line-height:1.85;
+    letter-spacing:.055em;
+    color:var(--lav);
+    opacity:0;
+    transition:opacity 1.8s ease;
+    text-shadow:0 0 26px rgba(5,7,10,.95),0 0 6px rgba(5,7,10,.9);
+    font-style:italic;
+  }
+  #veil p.on{opacity:.42;}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="hud" id="hud-tl"></div>
+<div class="hud" id="hud-tr"></div>
+<div class="hud" id="hud-bl"></div>
+<div class="hud" id="hud-br"></div>
+<div id="state"></div>
+<div id="veil"><p id="veiltext"></p></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("stage");
+  const ctx = canvas.getContext("2d", { alpha: false });
+
+  let W = 0, H = 0, DPR = 1;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // ---------------------------------------------------------------- palette
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+  function smoothstep(e0, e1, x) {
+    const t = clamp01((x - e0) / (e1 - e0));
+    return t * t * (3 - 2 * t);
+  }
+  function hexRGB(h) {
+    return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  }
+  const C = {
+    ink: hexRGB("#05070a"),
+    deep: hexRGB("#0b1016"),
+    gulf: hexRGB("#12324a"),
+    steel: hexRGB("#1d5570"),
+    pale: hexRGB("#7ba4c4"),
+    ice: hexRGB("#b8d4e8"),
+    silver: hexRGB("#d4e2ee"),
+    white: hexRGB("#eef6fc"),
+    violet: hexRGB("#8f7ce0"),
+    lav: hexRGB("#c9b8f2"),
+    bleeding: hexRGB("#ffe9b0"),
+    bleed: hexRGB("#68d4c4")
+  };
+  function mix(c1, c2, t) {
+    t = clamp01(t);
+    return [Math.round(lerp(c1[0], c2[0], t)),
+            Math.round(lerp(c1[1], c2[1], t)),
+            Math.round(lerp(c1[2], c2[2], t))];
+  }
+  function rgba(c, a) { return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + a + ")"; }
+
+  // ---------------------------------------------------------------- state
+  const R = {
+    molesBase: 1.0,   // how much base is in the flask
+    molesAdded: 0,    // how much titrant has landed
+    ratio: 0,         // added / (base + added) — 0.5 is the equivalence point
+    ph: 0,            // display-scaled pH, 0..1
+    band: 0.012,      // half-width of the stop window
+    // the piece
+    stopCalls: 0,     // times the indicator was caught in the band and held
+    bandFrames: 0,
+    holdMs: 0,
+    maxHoldMs: 0,
+    releaseVol: 0,
+    t: 0,
+    press: false,
+    pointer: { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, speed: 0, px: 0.5, py: 0.5 },
+    drip: null,       // the falling drop
+    dripTimer: 0,
+    ripples: [],
+    seed: Math.random() * 1000
+  };
+
+  // ---------------------------------------------------------------- pointer
+  function setPointer(e) {
+    const x = (e.touches ? e.touches[0].clientX : e.clientX) / W;
+    const y = (e.touches ? e.touches[0].clientY : e.clientY) / H;
+    R.pointer.tx = clamp01(x);
+    R.pointer.ty = clamp01(y);
+  }
+  window.addEventListener("pointermove", setPointer, { passive: true });
+  window.addEventListener("pointerdown", (e) => {
+    setPointer(e);
+    R.press = true;
+    R.holdMs = 0;
+    R.bandFrames = 0;
+  });
+  window.addEventListener("pointerup", () => {
+    if (R.press) {
+      R.press = false;
+      R.releaseVol = Math.random();
+      R.holdMs = 0;
+      R.bandFrames = 0;
+    }
+  });
+  window.addEventListener("pointercancel", () => { R.press = false; });
+  window.addEventListener("touchmove", (e) => { e.preventDefault(); setPointer(e); }, { passive: false });
+
+  window.addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    if (k === "r") reseed();
+    else if (k === " ") { e.preventDefault(); addTitrant(0.012); }
+  });
+
+  function reseed() {
+    R.molesBase = 0.7 + Math.random() * 0.7;
+    R.molesAdded = 0;
+    R.stopCalls = 0;
+    R.bandFrames = 0;
+    R.holdMs = 0;
+    R.maxHoldMs = 0;
+    R.drip = null;
+    R.dripTimer = 0;
+    R.seed = Math.random() * 1000;
+  }
+
+  // ---------------------------------------------------------------- chemistry
+  // EQ is defined in *normalised concentration* space, not ratio space:
+  // u = titrant / base, so u = 1 is exact stoichiometric equality. The stop
+  // window lives just short of it — the classic overshoot, where the first
+  // trace of indicator turns before the maths says you are done.
+  function uOf() { return R.molesBase > 0 ? R.molesAdded / R.molesBase : 0; }
+  const EQ = 0.985;        // the stop window sits *just before* equality
+  const SHARP = 17;        // how violently the indicator answers near u=1
+  const UMAX = 1.30;       // how far past the end the scale runs
+  // the dial's top rate had to be honest about scale: a litre flask takes
+  // minutes, this one takes ~40 seconds of steady pouring.
+  const FLOW_FAST = 0.105; // fraction of u per second at full open
+  const FLOW_MIN = 0.0075;
+
+  function phOf(u) {
+    // a sharp sigmoid that only ignites within a hair of equality
+    const s = 1 / (1 + Math.exp(-(u - EQ) * SHARP));
+    // plus a floor plateau: before the end point the solution reads flat
+    return s;
+  }
+
+  // vertical position of a given u on the scale, 0 at bottom, 1 at top.
+  // The mapping is exponential: the interesting region is compressed into the
+  // top of the scale, so the frame spends most of its area on "not yet".
+  function uToY(u) {
+    return (Math.exp((u / UMAX) * 2.5) - 1) / (Math.exp(2.5) - 1);
+  }
+
+  // half-width of the stop window in u-space — tight, and tighter as it closes.
+  // A real end point is roughly one drop wide: the window is ~0.4% of u, which
+  // is about a quarter-second at a gentle drip.
+  function bandHalfWidth(u) {
+    const d = Math.abs(u - EQ);
+    return 0.0022 + 0.010 * (1 - Math.exp(-d * d * 60));
+  }
+
+  function addTitrant(amount) {
+    R.molesAdded += amount * R.molesBase;
+  }
+
+  // ---------------------------------------------------------------- geometry
+  // A single flask, drawn as a tall vessel occupying the centre column.
+  function flaskGeom() {
+    const cx = W * 0.5;
+    const neckW = Math.min(W * 0.055, 64);
+    const bodyW = Math.min(W * 0.20, 230);
+    const topY = H * 0.13;
+    const neckBottom = H * 0.40;
+    const bottomY = H * 0.88;
+    return { cx, neckW, bodyW, topY, neckBottom, bottomY };
+  }
+
+  function flaskPath(g) {
+    const { cx, neckW, bodyW, topY, neckBottom, bottomY } = g;
+    const curveY = neckBottom;
+    ctx.beginPath();
+    ctx.moveTo(cx - neckW / 2, topY);
+    ctx.lineTo(cx - neckW / 2, curveY - H * 0.02);
+    // smooth shoulder
+    ctx.bezierCurveTo(
+      cx - neckW / 2, curveY + (bodyW - neckW) * 0.30,
+      cx - bodyW / 2, curveY + (bodyW - neckW) * 0.05,
+      cx - bodyW / 2, curveY + H * 0.10
+    );
+    ctx.bezierCurveTo(
+      cx - bodyW / 2, bottomY - H * 0.02,
+      cx - bodyW * 0.34, bottomY,
+      cx, bottomY
+    );
+    ctx.bezierCurveTo(
+      cx + bodyW * 0.34, bottomY,
+      cx + bodyW / 2, bottomY - H * 0.02,
+      cx + bodyW / 2, curveY + H * 0.10
+    );
+    ctx.bezierCurveTo(
+      cx + bodyW / 2, curveY + (bodyW - neckW) * 0.05,
+      cx + neckW / 2, curveY + (bodyW - neckW) * 0.30,
+      cx + neckW / 2, curveY - H * 0.02
+    );
+    ctx.lineTo(cx + neckW / 2, topY);
+  }
+
+  // approximate inner width of the glass at a given y — used for liquid surface
+  function glassWidthAt(y, g) {
+    const { neckW, bodyW, neckBottom, bottomY } = g;
+    if (y <= neckBottom) return neckW;
+    if (y >= bottomY) return 0;
+    const t = (y - neckBottom) / (bottomY - neckBottom);
+    // shoulder flare then near-vertical body
+    const flare = smoothstep(0, 0.34, t);
+    const taper = smoothstep(0.92, 1.0, t);
+    return lerp(neckW, bodyW, flare) * (1 - taper * 0.96);
+  }
+
+  // ---------------------------------------------------------------- motes
+  // drifting ions — the piece's only visible "matter"
+  const MOTES = [];
+  for (let i = 0; i < 74; i++) {
+    MOTES.push({
+      x: Math.random(),
+      y: Math.random(),
+      s: 0.15 + Math.random() * 0.85,
+      ph: Math.random() * Math.PI * 2,
+      sw: 0.4 + Math.random() * 1.3,
+      life: Math.random()
+    });
+  }
+
+  // ---------------------------------------------------------------- prose
+  const PROSE = [
+    "the drop lands and the glass forgets which side of itself it was on",
+    "you are watching a value that has no colour become one",
+    "one more and it will be too late; one fewer and nothing happened",
+    "there is a moment where the solution cannot decide, and it lasts longer than the drop",
+    "the indicator is a clock that only ticks once",
+    "you did not add anything. you only approached it.",
+    "somewhere at 0.5, two solutions are the same liquid",
+    "the first pink is not colour. it is a report.",
+    "it stayed clear for so long that clear became the answer",
+    "the end point and the equivalence point are not the same place — you are holding the difference",
+    "hold still. the glass is deciding whether to remember this",
+    "what looked like a threshold was a slope all along"
+  ];
+  let proseIdx = -1;
+  let proseTimer = 0;
+  let proseVisible = false;
+  const veilText = document.getElementById("veiltext");
+
+  function nextProse() {
+    proseIdx = (proseIdx + 1) % PROSE.length;
+    veilText.classList.remove("on");
+    setTimeout(() => {
+      veilText.textContent = PROSE[proseIdx];
+      veilText.classList.add("on");
+    }, proseVisible ? 700 : 0);
+    proseVisible = true;
+    proseTimer = 0;
+  }
+  nextProse();
+
+  // ---------------------------------------------------------------- hud
+  const hudTL = document.getElementById("hud-tl");
+  const hudTR = document.getElementById("hud-tr");
+  const hudBL = document.getElementById("hud-bl");
+  const hudBR = document.getElementById("hud-br");
+  const stateEl = document.getElementById("state");
+
+  // ---------------------------------------------------------------- loop
+  let last = performance.now();
+
+  function step(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    R.t += dt;
+    R.elapsed = (R.elapsed || 0) + dt;
+
+    const p = R.pointer;
+    p.px = p.x; p.py = p.y;
+    p.x = lerp(p.x, p.tx, 0.15);
+    p.y = lerp(p.y, p.ty, 0.15);
+    p.speed = Math.hypot(p.x - p.px, p.y - p.py) * 60;
+
+    // ------------------------------------------------ the burette
+    // holding opens the stopcock. The flow rate is set by pointer X: the
+    // rightmost fifth of the frame is a fast stream, the rest is a slow drip.
+    // Fast hands surge the valve; a still hand pours at the set rate.
+    if (R.press) {
+      const dial = clamp01((p.x - 0.12) / 0.80);
+      const twist = 1 + Math.min(0.9, p.speed * 0.55);
+      const rate = (FLOW_MIN + Math.pow(dial, 2.4) * FLOW_FAST) * twist;
+      addTitrant(rate * dt);
+      R.holdMs += dt * 1000;
+      if (R.holdMs > R.maxHoldMs) R.maxHoldMs = R.holdMs;
+    } else {
+      R.holdMs = 0;
+    }
+
+    // a single drop is always falling — the piece is never quite still
+    if (!R.drip) {
+      R.dripTimer += dt;
+      if (R.dripTimer > (R.press ? 0.32 : 1.05)) {
+        R.dripTimer = 0;
+        R.drip = { t: 0, dur: 0.62, amount: 0.0006 + Math.random() * 0.0016 };
+      }
+    }
+
+    const u = uOf();
+    R.ph = phOf(u);
+    R.band = bandHalfWidth(u);
+    const d = Math.abs(u - EQ);
+    const inBand = d < R.band;
+    const flash = inBand ? 1 - clamp01(d / R.band) : 0;
+
+    // the stop count is the only score: being inside the window does nothing.
+    // Letting the valve run on for more than a breath inside it does.
+    if (inBand && R.press) {
+      R.bandFrames++;
+    } else {
+      if (R.bandFrames > 10) R.stopCalls++;
+      R.bandFrames = 0;
+    }
+
+    // ------------------------------------------------ draw
+    ctx.fillStyle = rgba(C.ink, 1);
+    ctx.fillRect(0, 0, W, H);
+
+    const g = flaskGeom();
+    const uScale = uToY(u);          // 0..~1 where we sit on the scale
+
+    // background: two illuminations, one from each solution, meeting in the
+    // middle. As u approaches 1 the warm one gains and the frame warms a degree.
+    const warmGain = clamp01(u / EQ) * 0.5 + flash * 0.5;
+    const drift = Math.sin(R.t * 0.11 + R.seed) * 0.5 + 0.5;
+    const bg = ctx.createRadialGradient(
+      W * (0.30 + drift * 0.12), H * 0.36, 0,
+      W * 0.5, H * 0.5, Math.max(W, H) * 0.85);
+    bg.addColorStop(0, rgba(mix(C.deep, mix(C.gulf, C.violet, 0.4), warmGain * 0.6), 1));
+    bg.addColorStop(0.55, rgba(C.deep, 1));
+    bg.addColorStop(1, rgba(C.ink, 1));
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // a horizon of light behind the glass: the closer to the end point, the
+    // more the horizon rises. It is a slow, wide arc — not an object.
+    const horizonY = lerp(H * 0.82, H * 0.30, smoothstep(0.55, 1.0, uScale));
+    const hz = ctx.createLinearGradient(0, horizonY - 120, 0, horizonY + 60);
+    hz.addColorStop(0, rgba(C.violet, 0));
+    hz.addColorStop(0.62, rgba(C.violet, 0.045 + flash * 0.12));
+    hz.addColorStop(1, rgba(C.gulf, 0));
+    ctx.fillStyle = hz;
+    ctx.fillRect(0, horizonY - 120, W, 180);
+
+    // ------------------------------------------------ motes
+    // ion motes. They drift upward as u rises (the solution is "getting there")
+    // and gather on the flask's own surface when the band is near.
+    ctx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < MOTES.length; i++) {
+      const m = MOTES[i];
+      const ang = R.t * 0.06 * m.sw + m.ph;
+      const rise = -0.02 - uScale * 0.035 * m.s;
+      m.y += rise * dt + Math.sin(ang) * 0.0006;
+      m.x += Math.cos(ang * 0.8) * 0.0016 * m.sw + (p.x - m.x) * 0.0004 * p.speed;
+      if (m.y < -0.05) { m.y = 1.05; m.x = Math.random(); }
+      if (m.x < -0.05) m.x = 1.05;
+      if (m.x > 1.05) m.x = -0.05;
+
+      const mx = m.x * W, my = m.y * H;
+      const insideGlass = my > g.topY && my < g.bottomY &&
+        Math.abs(mx - g.cx) < glassWidthAt(my, g) * 0.5;
+      const nearBand = insideGlass ? (0.35 + 0.65 * flash) : 0.3;
+      const a = (0.05 + 0.18 * uScale) * m.s * nearBand;
+      const col = flash > 0.25 && insideGlass ? mix(C.lav, C.white, flash) : (m.s > 0.6 ? C.ice : C.pale);
+      ctx.fillStyle = rgba(col, a);
+      ctx.beginPath();
+      ctx.arc(mx, my, 0.6 + m.s * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = "source-over";
+
+    // ------------------------------------------------ the glass
+    // The liquid rises with molesAdded, but only a fraction of it — it is a
+    // large flask and you are adding a thin stream.
+    const fill = clamp01(0.10 + R.molesAdded * 0.42);
+    const liquidY = lerp(g.bottomY - 4, g.neckBottom + H * 0.02, fill);
+
+    ctx.save();
+    flaskPath(g);
+    ctx.closePath();
+    ctx.clip();
+
+    const liq = ctx.createLinearGradient(0, liquidY, 0, g.bottomY);
+    liq.addColorStop(0, rgba(mix(C.steel, C.violet, 0.25 * uScale), 0.42));
+    liq.addColorStop(0.6, rgba(mix(C.gulf, C.violet, 0.18 * uScale), 0.62));
+    liq.addColorStop(1, rgba(mix(C.deep, C.violet, 0.12), 0.9));
+    ctx.fillStyle = liq;
+    ctx.fillRect(g.cx - g.bodyW, liquidY, g.bodyW * 2, g.bottomY - liquidY + 40);
+
+    // the titration tone: a faint warm haze enters from the surface, and right
+    // at the band it blooms lavender from below without ever going pink
+    const toneY = lerp(g.bottomY, liquidY, 0.10 + uScale * 0.55);
+    const tg = ctx.createLinearGradient(0, toneY, 0, g.bottomY);
+    tg.addColorStop(0, rgba(C.violet, 0));
+    tg.addColorStop(1, rgba(C.violet, 0.09 + 0.16 * uScale));
+    ctx.fillStyle = tg;
+    ctx.fillRect(g.cx - g.bodyW, toneY, g.bodyW * 2, g.bottomY - toneY + 40);
+
+    if (flash > 0.01) {
+      const fg = ctx.createLinearGradient(0, liquidY, 0, g.bottomY);
+      fg.addColorStop(0, rgba(C.lav, 0.20 * flash));
+      fg.addColorStop(1, rgba(C.white, 0.10 * flash));
+      ctx.fillStyle = fg;
+      ctx.fillRect(g.cx - g.bodyW, liquidY, g.bodyW * 2, g.bottomY - liquidY + 40);
+    }
+
+    // meniscus
+    const surfW = glassWidthAt(liquidY, g) * 0.985;
+    ctx.beginPath();
+    for (let x = -surfW / 2; x <= surfW / 2; x += 2) {
+      const yy = liquidY + Math.sin(x * 0.06 + R.t * 1.6) * 0.8 + Math.sin(x * 0.021 - R.t * 0.9) * 1.2;
+      if (x <= -surfW / 2 + 1) ctx.moveTo(g.cx + x, yy);
+      else ctx.lineTo(g.cx + x, yy);
+    }
+    ctx.strokeStyle = rgba(C.ice, 0.24 + 0.45 * flash);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // wall highlight
+    ctx.globalCompositeOperation = "lighter";
+    ctx.beginPath();
+    const rimW = glassWidthAt(liquidY, g);
+    ctx.moveTo(g.cx - rimW / 2 + 1.5, liquidY + 6);
+    ctx.lineTo(g.cx - rimW / 2 + 1.5, g.bottomY - 10);
+    ctx.strokeStyle = rgba(C.ice, 0.075);
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.globalCompositeOperation = "source-over";
+
+    ctx.restore();
+
+    // glass outline
+    flaskPath(g);
+    ctx.strokeStyle = rgba(C.pale, 0.20);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // rim
+    ctx.beginPath();
+    ctx.moveTo(g.cx - g.neckW / 2 - 7, g.topY);
+    ctx.lineTo(g.cx + g.neckW / 2 + 7, g.topY);
+    ctx.strokeStyle = rgba(C.ice, 0.26);
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    // ------------------------------------------------ burette + drop
+    const tipY = g.topY - 26;
+    ctx.beginPath();
+    ctx.moveTo(g.cx, g.topY - 160);
+    ctx.lineTo(g.cx, tipY);
+    ctx.strokeStyle = rgba(C.pale, R.press ? 0.34 : 0.14);
+    ctx.lineWidth = R.press ? 1.6 : 1;
+    ctx.stroke();
+
+    // a persistent thin filament of titrant in the tube
+    ctx.beginPath();
+    ctx.moveTo(g.cx - 2.2, g.topY - 160);
+    ctx.lineTo(g.cx - 2.2, tipY);
+    ctx.moveTo(g.cx + 2.2, g.topY - 160);
+    ctx.lineTo(g.cx + 2.2, tipY);
+    ctx.strokeStyle = rgba(C.steel, 0.35);
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+
+    // the drop
+    if (R.drip) {
+      R.drip.t += dt;
+      const k = clamp01(R.drip.t / R.drip.dur);
+      const dy = lerp(tipY + 3, liquidY, k * k);
+      // a neck that stretches as it lets go
+      if (k < 0.28) {
+        ctx.beginPath();
+        ctx.moveTo(g.cx, tipY);
+        ctx.lineTo(g.cx, tipY + 3 + k * 26);
+        ctx.strokeStyle = rgba(C.lav, 0.30);
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+      ctx.globalCompositeOperation = "lighter";
+      const rg = ctx.createRadialGradient(g.cx, dy, 0, g.cx, dy, 7);
+      rg.addColorStop(0, rgba(C.white, 0.6 * (1 - k * 0.4)));
+      rg.addColorStop(0.45, rgba(C.lav, 0.26));
+      rg.addColorStop(1, rgba(C.violet, 0));
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(g.cx, dy, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = "source-over";
+
+      if (k >= 1) {
+        // contact: the drop becomes a spreading ring on the surface, and the
+        // solution takes what it gave
+        addTitrant(R.drip.amount);
+        R.ripples.push({ x: g.cx, y: liquidY, r: 1, a: 0.55, w: surfW });
+        R.drip = null;
+      }
+    }
+
+    // surface ripples
+    for (let i = R.ripples.length - 1; i >= 0; i--) {
+      const rp = R.ripples[i];
+      rp.r += 46 * dt;
+      rp.a *= 0.955;
+      if (rp.a < 0.005 || rp.r > rp.w * 0.62) { R.ripples.splice(i, 1); continue; }
+      ctx.beginPath();
+      ctx.ellipse(rp.x, rp.y, Math.min(rp.r, rp.w * 0.6), Math.min(rp.r * 0.16, 3.4), 0, 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(C.ice, rp.a);
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
+
+    // ------------------------------------------------ the scale
+    // A tall, sparse ladder on the left. Ticks are spaced by uToY, so they
+    // crowd toward the top — the end point occupies almost no height.
+    const sx = Math.max(40, g.cx - g.bodyW * 0.5 - Math.max(W * 0.11, 96));
+    const sTop = g.topY - 40;
+    const sBot = g.bottomY - 6;
+
+    ctx.strokeStyle = rgba(C.pale, 0.16);
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(sx, sTop);
+    ctx.lineTo(sx, sBot);
+    ctx.stroke();
+
+    for (let i = 0; i <= 48; i++) {
+      const cu = (i / 48) * UMAX;
+      const y = lerp(sBot, sTop, uToY(cu));
+      const lit = 1 - clamp01(Math.abs(cu - u) / 0.035);
+      const major = i % 4 === 0;
+      const len = major ? 13 : 6;
+      ctx.beginPath();
+      ctx.moveTo(sx, y);
+      ctx.lineTo(sx + len + lit * 6, y);
+      ctx.strokeStyle = lit > 0.02
+        ? rgba(mix(C.pale, C.white, lit), 0.16 + lit * 0.7)
+        : rgba(C.pale, major ? 0.24 : 0.10);
+      ctx.lineWidth = major ? 1.15 : 0.75;
+      ctx.stroke();
+      if (major && (i % 8 === 0)) {
+        ctx.font = "8px ui-monospace, monospace";
+        ctx.fillStyle = rgba(C.pale, 0.20);
+        ctx.textAlign = "left";
+        ctx.fillText((cu / EQ).toFixed(1), sx + len + 8, y + 2.6);
+      }
+    }
+
+    // the window is widened on the way *up* — the closer you are, the slower
+    // the approach is allowed to feel. (This is the piece being kind, and then
+    // being kind is what overshoots you.)
+    const bandY = lerp(sBot, sTop, uToY(EQ));
+    const bandY2 = lerp(sBot, sTop, uToY(EQ - R.band));
+    const bandY1 = lerp(sBot, sTop, uToY(EQ + R.band));
+    ctx.fillStyle = rgba(C.lav, 0.09 + 0.25 * flash);
+    ctx.fillRect(sx - 5, Math.min(bandY1, bandY2), 22, Math.abs(bandY2 - bandY1) + 1);
+    ctx.strokeStyle = rgba(C.lav, 0.30 + 0.4 * flash);
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath();
+    ctx.moveTo(sx - 14, bandY);
+    ctx.lineTo(sx + 34, bandY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // the cursor: where the solution actually sits
+    const curY = lerp(sBot, sTop, uToY(u));
+    ctx.beginPath();
+    ctx.arc(sx, curY, inBand ? 4.2 : 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = inBand ? rgba(C.bleeding, 0.9) : rgba(C.silver, 0.5);
+    ctx.fill();
+    if (inBand) {
+      ctx.beginPath();
+      ctx.arc(sx, curY, 10 + Math.sin(R.t * 6.5) * 2.2, 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(C.bleed, 0.32);
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+    }
+
+    // a hair connecting cursor to the band when it is near
+    if (!inBand && d < 0.12) {
+      ctx.beginPath();
+      ctx.moveTo(sx + 8, curY);
+      ctx.lineTo(sx + 8, bandY);
+      ctx.strokeStyle = rgba(C.lav, 0.16 * (1 - d / 0.12));
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    }
+
+    // ------------------------------------------------ valve dial
+    // a ring under the glass reading the open fraction of the stopcock, so the
+    // pointer's x-position is legible as a number as well as a flow
+    const dial = clamp01((p.x - 0.12) / 0.80);
+    const dialR = g.bodyW * 0.5 + 30;
+    ctx.beginPath();
+    ctx.arc(g.cx, g.bottomY - 2, dialR, Math.PI * 1.04, Math.PI * 1.96);
+    ctx.strokeStyle = rgba(C.pale, 0.10);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    if (dial > 0.005) {
+      ctx.beginPath();
+      ctx.arc(g.cx, g.bottomY - 2, dialR, Math.PI * 1.04, Math.PI * (1.04 + 0.92 * dial));
+      ctx.strokeStyle = rgba(R.press ? mix(C.ice, C.bleeding, dial) : C.pale, R.press ? 0.5 : 0.16);
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+
+    // hold arc: how long you have been pouring without pause
+    if (R.press && R.holdMs > 200) {
+      const prog = clamp01(R.holdMs / 2400);
+      ctx.beginPath();
+      ctx.arc(g.cx, g.bottomY - 2, dialR + 9, Math.PI * 1.02, Math.PI * (1.02 + 0.96 * prog));
+      ctx.strokeStyle = rgba(C.bleed, 0.16 + prog * 0.34);
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
+
+    // release wash
+    if (R.releaseVol > 0.001) {
+      R.releaseVol *= 0.958;
+      ctx.globalCompositeOperation = "lighter";
+      const wash = ctx.createRadialGradient(g.cx, g.bottomY * 0.8, 0, g.cx, g.bottomY, g.bodyW * 1.1);
+      wash.addColorStop(0, rgba(C.bleed, 0.10 * R.releaseVol));
+      wash.addColorStop(1, rgba(C.bleed, 0));
+      ctx.fillStyle = wash;
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = "source-over";
+    }
+
+    // ------------------------------------------------ chrome
+    hudTL.textContent =
+      "TITRATION\n" +
+      "ANALYTE " + R.molesBase.toFixed(3) + " MOL";
+    hudTR.textContent =
+      "TITRANT " + R.molesAdded.toFixed(4) + " MOL\n" +
+      "u " + u.toFixed(4) + " / " + EQ.toFixed(3);
+    hudBL.textContent =
+      "STOPS " + String(R.stopCalls).padStart(3, "0") + "\n" +
+      "IN WINDOW " + (R.bandFrames * 16.7 / 1000).toFixed(2) + " S";
+    hudBR.textContent =
+      "VALVE " + Math.round(dial * 100) + "%\n" +
+      "WINDOW ±" + (R.band * 1000).toFixed(1) + "E-3";
+
+    let word;
+    if (inBand) word = R.press ? "at the end point" : "held, unheld";
+    else if (u < EQ - R.band) word = "no colour yet";
+    else word = "past the reading";
+    stateEl.textContent = word;
+
+    // prose
+    proseTimer += dt;
+    // the prose has one final thing to say at the end point, then it goes quiet
+    if (inBand && proseTimer > 2.6) nextProse();
+    else if (proseTimer > 12.5) nextProse();
+
+    requestAnimationFrame(step);
+  }
+
+  requestAnimationFrame(step);
+})();
+</script>
+</body>
+</html>

@@ -426,5 +426,9 @@
   {
     "file": "rendezvous.html",
     "title": "Rendezvous"
+  },
+  {
+    "file": "titration.html",
+    "title": "Titration"
   }
 ]
