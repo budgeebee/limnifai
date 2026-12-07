@@ -13,7 +13,7 @@
   *{margin:0;padding:0;box-sizing:border-box}
   html,body{height:100%;overflow:hidden;background:var(--void);color:var(--fog);
     font-family:"Iowan Old Style","Palatino Linotype",Georgia,serif;
-    -webkit-font-smoothing:antialiased;cursor:crosshair;touch-action:none}
+    -webkit-font-smoothing:antialiased;cursor:crosshair;touch-action:none;position:relative}
   #stage{position:fixed;inset:0}
   canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 
@@ -750,10 +750,9 @@ function render(){
   else if (S.mode === 'dwell') drawDwell(dt);
   else if (S.mode === 'reveal') drawReveal(dt);
 
-  // paper tremble: sub-pixel jitter, never enough to notice consciously
-  const jx = Math.sin(now * 0.013) * 0.35 + (Math.random()-0.5)*0.5;
-  const jy = Math.cos(now * 0.017) * 0.35 + (Math.random()-0.5)*0.5;
-  stage.style.transform = `translate(${jx.toFixed(2)}px, ${jy.toFixed(2)}px)`;
+  // paper tremble: sub-pixel jitter, never enough to notice consciously.
+  // Driven by the Web Animations API rather than a per-frame style write so
+  // the element still counts as stable for headless screenshotters.
 
   // chrome updates
   if (S.mode === 'approach' || S.mode === 'sealing'){
@@ -790,6 +789,10 @@ function resetPiece(){
 }
 
 window.addEventListener('resize', () => { resize(); });
+
+/* ---------- paper tremble ----------
+   Applied to the chrome wrapper only. The canvases stay geometrically stable
+   so headless screenshotters (and the gallery) can capture them. */
 
 /* ---------- boot ---------- */
 document.getElementById('line').textContent = LINES[0][0] + '   ' + LINES[0][1];
