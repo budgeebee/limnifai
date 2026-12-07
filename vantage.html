@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Vantage</title>
+<style>
+  :root{
+    --void:#05060b; --deep:#0b0e16; --slate:#151a26; --stone:#3a4250;
+    --sage:#7d8a84; --moss:#96a89e; --fog:#b7c2c0; --bone:#e3e9e5;
+    --ember:#e0703f; --gold:#f0a04b;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden;background:var(--void);color:var(--fog);
+    font-family:"Iowan Old Style","Palatino Linotype",Georgia,serif;
+    -webkit-font-smoothing:antialiased;cursor:crosshair;touch-action:none}
+  #stage{position:fixed;inset:0}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+
+  .chrome{position:fixed;font-family:ui-monospace,"SFMono-Regular",Menlo,monospace;
+    font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--sage);pointer-events:none;user-select:none;line-height:1.75;z-index:6}
+
+  #tl{top:22px;left:24px}
+  #tl b{display:block;font-weight:600;font-size:10.5px;color:var(--fog);letter-spacing:.3em;margin-bottom:5px}
+  #bl{left:24px;bottom:20px;max-width:240px}
+  #br{right:24px;bottom:20px;text-align:right}
+  #tr{top:20px;right:24px;text-align:right}
+  #tr .num{color:var(--bone);font-size:12px;letter-spacing:.08em}
+  #tr .fr{color:var(--stone)}
+  .sep{color:var(--stone);padding:0 4px}
+
+  #topn{position:fixed;top:52px;left:24px;font-family:ui-monospace,Menlo,monospace;
+    font-size:9px;letter-spacing:.14em;color:var(--stone);pointer-events:none;z-index:6}
+
+  .lbl{color:var(--stone)}
+
+  /* view edge markers: four thin brackets that mark the frame as a "field" */
+  .brk{position:fixed;width:26px;height:26px;z-index:5;pointer-events:none;opacity:.55}
+  .brk.tl{border-left:1px solid var(--stone);border-top:1px solid var(--stone);left:12px;top:12px}
+  .brk.tr{border-right:1px solid var(--stone);border-top:1px solid var(--stone);right:12px;top:12px}
+  .brk.bl{border-left:1px solid var(--stone);border-bottom:1px solid var(--stone);left:12px;bottom:12px}
+  .brk.br{border-right:1px solid var(--stone);border-bottom:1px solid var(--stone);right:12px;bottom:12px}
+
+  #interlude{position:fixed;inset:0;background:#020306;z-index:20;
+    display:flex;align-items:center;justify-content:center;flex-direction:column;
+    opacity:0;pointer-events:none;transition:opacity .18s linear}
+  #interlude.on{opacity:1}
+  #interlude .dot{width:5px;height:5px;border-radius:50%;background:var(--ember);opacity:.6;
+    animation:pulse 1.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.25;transform:scale(.8)}50%{opacity:.85;transform:scale(1.2)}}
+
+  #prompt{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);
+    font-family:ui-monospace,Menlo,monospace;font-size:9px;letter-spacing:.22em;
+    text-transform:uppercase;color:var(--stone);opacity:.0;transition:opacity .6s ease;
+    pointer-events:none;z-index:6;white-space:nowrap}
+  #prompt.show{opacity:.9}
+
+  @media (max-width:640px){
+    .chrome{font-size:8px}
+    #bl{max-width:150px}
+    #tl b{font-size:9.5px}
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="draft"></canvas>
+  <canvas id="grain"></canvas>
+</div>
+
+<div class="brk tl"></div><div class="brk tr"></div>
+<div class="brk bl"></div><div class="brk br"></div>
+
+<div class="chrome" id="tl">
+  <b>VANTAGE</b>
+  from a fixed height you see very little
+</div>
+
+<div id="topn"><span class="lbl">station</span> <span id="stn">01 / 07</span></div>
+
+<div class="chrome" id="tr">
+  <div><span class="lbl">elev</span> <span class="num" id="elev">0000</span><span class="fr"> m</span></div>
+  <div><span class="lbl">view</span> <span class="num" id="viewang">—00.0°</span></div>
+  <div><span class="lbl">seam</span> <span class="num" id="seamdam">000</span></div>
+</div>
+
+<div class="chrome" id="bl"><span id="line"></span></div>
+
+<div class="chrome" id="br">
+  <div><span class="lbl">dwell</span> <span class="num" id="dwell">00:00</span></div>
+  <div><span class="lbl">stations sealed</span> <span class="num" id="sealed">0 / 7</span></div>
+</div>
+
+<div id="prompt">hold to enter</div>
+<div id="interlude"><div class="dot"></div></div>
+
+<script>
+/* ============================================================
+   VANTAGE
+   Seven fixed stations on one rising hill.
+   The whole point is that a vantage point doesn't move:
+   moving between them is what a vantage point *costs*.
+   ============================================================ */
+
+const draft = document.getElementById('draft');
+const grain = document.getElementById('grain');
+const dctx = draft.getContext('2d');
+const gctx = grain.getContext('2d');
+const stage = document.getElementById('stage');
+
+let W = 0, H = 0, DPR = 1;
+
+/* ---------- offscreen static-terrain buffer (the skyline never changes) ---------- */
+const terrain = document.createElement('canvas');
+const tctx = terrain.getContext('2d');
+
+/* ---------- palette ---------- */
+const C = {
+  void:'#05060b', deep:'#0b0e16', slate:'#151a26', stone:'#3a4250',
+  sage:'#7d8a84', moss:'#96a89e', fog:'#b7c2c0', bone:'#e3e9e5',
+  ember:'#e0703f', gold:'#f0a04b', ink:'#0e121b'
+};
+
+/* ---------- flicker: a value that changes occasionally, never per-frame ---------- */
+let flicker = 1, flickerT = 0;
+function updateFlicker(dt){
+  flickerT -= dt;
+  if (flickerT <= 0){
+    flickerT = 0.08 + Math.random() * 0.55;
+    flicker = Math.random() < 0.13 ? 0.18 + Math.random() * 0.3 : 0.94 + Math.random() * 0.06;
+  }
+}
+
+/* ---------- layout ---------- */
+const M = 26; // gutter
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  for (const c of [draft, grain]){
+    c.width = Math.floor(W * DPR); c.height = Math.floor(H * DPR);
+    c.style.width = W + 'px'; c.style.height = H + 'px';
+  }
+  dctx.setTransform(DPR,0,0,DPR,0,0);
+  gctx.setTransform(DPR,0,0,DPR,0,0);
+  terrain.width = Math.floor(W * DPR); terrain.height = Math.floor(H * DPR);
+  tctx.setTransform(DPR,0,0,DPR,0,0);
+  buildSkyline();
+  buildGrain();
+}
+
+/* ============================================================
+   THE HILL AND ITS SEVEN STATIONS
+   Stations are fixed in world space. The camera cuts, never pans.
+   ============================================================ */
+const STATIONS = [
+  {x:0.075, y:0.905, name:'foot',       note:'the path begins in the usual way'},
+  {x:0.225, y:0.815, name:'orchard wall',note:'somewhere above, something is already lit'},
+  {x:0.375, y:0.712, name:'switchback',  note:'the path doubles back so you cannot see it all'},
+  {x:0.500, y:0.618, name:'the bend',    note:'from here the valley narrows and admits nothing'},
+  {x:0.635, y:0.533, name:'stone lip',   note:'the wind arrives a half-second after it leaves'},
+  {x:0.780, y:0.455, name:'heath',       note:'you can see the edge you will be standing on'},
+  {x:0.918, y:0.388, name:'vantage',     note:'the sea is not a horizon. it is a cover being lifted'}
+];
+
+/* ---------- skyline: generated once. deterministic per session ---------- */
+let RIDGES = [];
+
+function ridgeNoise(seed){
+  // cheap deterministic 1D value noise
+  const s = seed * 12.9898;
+  function r(i){ const v = Math.sin(i * 127.1 + s) * 43758.5453; return v - Math.floor(v); }
+  return function(t){
+    const i = Math.floor(t), f = t - i;
+    const a = r(i), b = r(i + 1);
+    const u = f * f * (3 - 2 * f);
+    return a + (b - a) * u;
+  };
+}
+
+function buildSkyline(){
+  RIDGES = [];
+  const layers = [
+    {seed:3.1,  amp:0.085, base:0.585, freq:2.1, ton:'#0d1219', mist:0.30},
+    {seed:7.7,  amp:0.105, base:0.665, freq:1.55, ton:'#111822', mist:0.42},
+    {seed:11.3, amp:0.070, base:0.755, freq:2.9, ton:'#16202c', mist:0.55},
+    {seed:19.9, amp:0.050, base:0.845, freq:4.3, ton:'#1c2733', mist:0.66}
+  ];
+  for (const L of layers){
+    const n1 = ridgeNoise(L.seed), n2 = ridgeNoise(L.seed + 41.7), n3 = ridgeNoise(L.seed + 88.2);
+    const pts = [];
+    const steps = 220;
+    for (let i = 0; i <= steps; i++){
+      const u = i / steps;
+      const v = n1(u * L.freq) * 0.62 + n2(u * L.freq * 2.7) * 0.27 + n3(u * L.freq * 6.1) * 0.11;
+      pts.push({ u, y: L.base - v * L.amp });
+    }
+    RIDGES.push({...L, pts});
+  }
+}
+
+function drawSkyline(){
+  tctx.setTransform(1,0,0,1,0,0);
+  tctx.clearRect(0,0,terrain.width,terrain.height);
+  tctx.setTransform(DPR,0,0,DPR,0,0);
+
+  for (const R of RIDGES){
+    tctx.beginPath();
+    tctx.moveTo(M, H - M);
+    for (const p of R.pts){
+      tctx.lineTo(M + p.u * (W - M*2), p.y * H);
+    }
+    tctx.lineTo(W - M, H - M);
+    tctx.closePath();
+
+    const g = tctx.createLinearGradient(0, R.base * H - R.amp*H, 0, H);
+    g.addColorStop(0, R.ton);
+    g.addColorStop(1, '#080b11');
+    tctx.fillStyle = g;
+    tctx.fill();
+
+    // ridgeline: a single hairline; the only hard edge in the piece
+    tctx.beginPath();
+    R.pts.forEach((p, i) => {
+      const x = M + p.u * (W - M*2), y = p.y * H;
+      if (i) tctx.lineTo(x, y); else tctx.moveTo(x, y);
+    });
+    tctx.strokeStyle = 'rgba(125,138,132,0.16)';
+    tctx.lineWidth = 0.7;
+    tctx.stroke();
+  }
+
+  // valley floor haze
+  const hz = tctx.createLinearGradient(0, H*0.72, 0, H);
+  hz.addColorStop(0, 'rgba(183,194,192,0.00)');
+  hz.addColorStop(0.62, 'rgba(183,194,192,0.045)');
+  hz.addColorStop(1, 'rgba(5,6,11,0.85)');
+  tctx.fillStyle = hz;
+  tctx.fillRect(0, H*0.72, W, H*0.28);
+}
+
+/* ---------- grain ---------- */
+let grainPattern = null;
+function buildGrain(){
+  const gs = 160;
+  const g = document.createElement('canvas');
+  g.width = gs; g.height = gs;
+  const c = g.getContext('2d');
+  const img = c.createImageData(gs, gs);
+  for (let i = 0; i < img.data.length; i += 4){
+    const v = 120 + Math.random() * 135;
+    img.data[i] = v; img.data[i+1] = v; img.data[i+2] = v;
+    img.data[i+3] = Math.random() * 26;
+  }
+  c.putImageData(img, 0, 0);
+  grainPattern = gctx.createPattern(g, 'repeat');
+  grain.width = Math.floor(W*DPR); grain.height = Math.floor(H*DPR);
+  gctx.setTransform(DPR,0,0,DPR,0,0);
+  gctx.globalAlpha = 1;
+  gctx.fillStyle = grainPattern;
+  gctx.fillRect(0,0,W,H);
+}
+
+/* ============================================================
+   ENTRY STATE MACHINE
+   approach -> sealing (hold) -> dwell -> leaving -> approach(next)
+   ============================================================ */
+const S = {
+  mode:'approach',       // approach | sealing | dwell | reveal
+  station:0,
+  t:0,                   // time in current mode
+  hold:0,                // 0..1 seal progress
+  holdOK:0,              // time spent in band while holding
+  sealed:new Set(),
+  seam:0,                // 0..1 the one continuous perimeter, opening
+  reveal:0,              // 0..1 canvas fills after all seven
+  all:false,
+  lineIdx:0,
+  lineT:0,
+  overshoots:0,
+  drift:0,
+  tremble:0,
+  vign:0
+};
+
+const SEAL_TIME = 1.05;      // seconds of correct hold to seal
+const BAND = 0.075;          // |hold - 1| must be under this ever, and reach it
+let holdBandVis = 0;         // visual guide, fades if you're clean
+
+const LINES = [
+  ['I',      'the view does not improve. only the distance of the view.'],
+  ['II',     'a vantage point is the one place you can never leave with.'],
+  ['III',    'six hundred feet of rock for a quarter inch of horizon.'],
+  ['IV',     'the station is fixed. the light is not. the light was never.'],
+  ['V',      'you can see where you are going and still not go.'],
+  ['VI',     'the valley does not open. it stops returning your call.'],
+  ['VII',    'the sea is a cover being lifted, and you are the hand.'],
+  ['VIII',   'nothing here was earned. it was simply held.'],
+  ['IX',     'the hill was a threshold. you were the other side.'],
+  ['X',      'seven fixed points and not one of them is a doorway.'],
+  ['XI',     'arrival is a room where the window is bricked at dusk.'],
+  ['XII',    'you will remember the height and not the height of why.']
+];
+
+/* ---------- pointer ---------- */
+const P = { x:0.5, y:0.5, px:0.5, py:0.5, vx:0, vy:0, down:false, moved:0, last:0 };
+function setPointer(e){
+  const r = 0;
+  const x = (e.touches ? e.touches[0].clientX : e.clientX);
+  const y = (e.touches ? e.touches[0].clientY : e.clientY);
+  P.x = x / W; P.y = y / H;
+}
+window.addEventListener('mousemove', e => { setPointer(e); P.moved = performance.now(); });
+window.addEventListener('touchmove', e => { setPointer(e); P.moved = performance.now(); e.preventDefault(); }, {passive:false});
+window.addEventListener('mousedown', e => { P.down = true; setPointer(e); });
+window.addEventListener('touchstart', e => { P.down = true; setPointer(e); }, {passive:true});
+window.addEventListener('mouseup', () => { P.down = false; });
+window.addEventListener('touchend', () => { P.down = false; });
+window.addEventListener('keydown', e => {
+  if (e.code === 'Space'){ P.down = true; e.preventDefault(); }
+  if (e.key === 'r' || e.key === 'R') resetPiece();
+});
+window.addEventListener('keyup', e => { if (e.code === 'Space') P.down = false; });
+window.addEventListener('pointerdown', () => { P.down = true; });
+
+/* ---------- reveal: after seventh seal the view is taken away ---------- */
+function beginReveal(){
+  S.all = true;
+  S.mode = 'reveal';
+  S.t = 0;
+  document.getElementById('prompt').classList.remove('show');
+}
+
+/* ============================================================
+   PER-STATION SKYLINE VISIBILITY
+   Elevation stacks a real occlusion: lower stations lose the far ridge.
+   We express this by drawing a mist layer whose height is elevation-linked.
+   ============================================================ */
+function elevationOf(i){
+  // stations are on a rising curve; elevation in metres, deliberately arbitrary
+  return Math.round(180 + i * 118 + i * i * 5.5);
+}
+
+/* ============================================================
+   DRAW
+   ============================================================ */
+function drawApproach(a){
+  const st = STATIONS[S.station];
+  const sx = M + st.x * (W - M*2);
+  const sy = st.y * H;
+
+  // sky wash, temperature depends on elevation
+  const warm = S.station / 6;
+  const sky = dctx.createLinearGradient(0, 0, W * (0.2 + warm*0.5), H * 0.75);
+  sky.addColorStop(0, '#05060b');
+  sky.addColorStop(0.55, `rgba(${Math.round(11+warm*13)},${Math.round(14+warm*9)},${Math.round(22+warm*5)},1)`);
+  sky.addColorStop(1, '#0b0e16');
+  dctx.fillStyle = sky;
+  dctx.fillRect(0,0,W,H);
+
+  // stars, thinning with elevation (more atmosphere = fewer)
+  const starAlpha = 0.9 - warm * 0.45;
+  for (let i = 0; i < 120; i++){
+    const hx = ((i * 971.3) % 1000) / 1000;
+    const hy = ((i * 577.7) % 1000) / 1000;
+    if (hy > 0.58) continue;
+    const tw = 0.35 + 0.65 * Math.abs(Math.sin(now * 0.0007 + i * 1.7));
+    dctx.fillStyle = `rgba(183,194,192,${(0.06 + 0.22*tw) * starAlpha})`;
+    dctx.fillRect(M + hx*(W-M*2), hy*H, 1, 1);
+  }
+
+  // horizon ember: the seam you're heading toward, always low on the left
+  const ex = M + (W-M*2) * 0.34;
+  const ey = H * 0.585;
+  const eg = dctx.createRadialGradient(ex, ey, 0, ex, ey, Math.min(W,H) * 0.42);
+  eg.addColorStop(0, `rgba(224,112,63,${0.16 + 0.14*warm})`);
+  eg.addColorStop(0.35, 'rgba(224,112,63,0.045)');
+  eg.addColorStop(1, 'rgba(224,112,63,0)');
+  dctx.fillStyle = eg;
+  dctx.fillRect(0,0,W,H);
+
+  // terrain
+  dctx.globalAlpha = 1;
+  dctx.drawImage(terrain, 0, 0, W, H);
+
+  // atmospheric occlusion: a soft bank that hides the farthest ridge at low stations
+  const mistH = 0.60 - warm * 0.16;
+  const mist = dctx.createLinearGradient(0, H*mistH, 0, H*mistH + H*0.26);
+  mist.addColorStop(0, 'rgba(11,14,22,0)');
+  mist.addColorStop(0.5, `rgba(17,23,33,${0.55 - warm*0.30})`);
+  mist.addColorStop(1, 'rgba(11,14,22,0)');
+  dctx.fillStyle = mist;
+  dctx.fillRect(0, H*mistH, W, H*0.30);
+
+  // the promontory you stand on: a wedge of lit rock at bottom
+  const pg = dctx.createLinearGradient(0, sy, 0, H);
+  pg.addColorStop(0, 'rgba(21,26,38,0.98)');
+  pg.addColorStop(1, 'rgba(5,6,11,1)');
+  dctx.fillStyle = pg;
+  dctx.beginPath();
+  dctx.moveTo(M, H);
+  dctx.lineTo(sx - 46, sy + 6);
+  dctx.lineTo(sx + 30, sy - 4);
+  dctx.lineTo(sx + 180, H);
+  dctx.closePath();
+  dctx.fill();
+  dctx.strokeStyle = 'rgba(125,138,132,0.22)';
+  dctx.lineWidth = 0.8;
+  dctx.stroke();
+
+  // the station mark
+  const mk = 6 + 12 * (1 - a);
+  dctx.strokeStyle = `rgba(227,233,229,${0.35 + 0.5*(1-a)})`;
+  dctx.lineWidth = 1;
+  dctx.beginPath();
+  dctx.moveTo(sx, sy - mk); dctx.lineTo(sx, sy - mk*0.35);
+  dctx.stroke();
+  dctx.fillStyle = `rgba(224,112,63,${0.5 + 0.5*(1-a)})`;
+  dctx.fillRect(sx - 1.5, sy - mk*0.35 - 1, 3, 3);
+
+  // faint path trace to previous stations
+  dctx.strokeStyle = 'rgba(58,66,80,0.5)';
+  dctx.setLineDash([1, 5]);
+  dctx.lineWidth = 1;
+  dctx.beginPath();
+  for (let i = 0; i <= S.station; i++){
+    const p = STATIONS[i];
+    const px = M + p.x*(W-M*2), py = p.y*H;
+    if (i) dctx.lineTo(px, py); else dctx.moveTo(px, py);
+  }
+  dctx.stroke();
+  dctx.setLineDash([]);
+
+  // sealed station ticks
+  for (let i = 0; i < STATIONS.length; i++){
+    const p = STATIONS[i];
+    const px = M + p.x*(W-M*2), py = p.y*H;
+    if (S.sealed.has(i)){
+      dctx.fillStyle = 'rgba(240,160,75,0.75)';
+      dctx.fillRect(px - 2, py - 2, 4, 4);
+    }
+  }
+
+  // ---- the seal mechanic: a hold with a band you can overshoot ----
+  const dist = Math.hypot(P.x - st.x, P.y - st.y);
+  const near = Math.pow(Math.max(0, 1 - dist / 0.42), 1.6);
+
+  if (near > 0.01){
+    // target ring — the band
+    dctx.strokeStyle = `rgba(183,194,192,${0.10 + 0.20*near})`;
+    dctx.lineWidth = 1;
+    dctx.beginPath();
+    dctx.arc(sx, sy, 34, 0, Math.PI*2);
+    dctx.stroke();
+
+    // progress arc
+    dctx.strokeStyle = S.hold > 0.86 ? C.ember : 'rgba(227,233,229,0.55)';
+    dctx.lineWidth = 1.6;
+    dctx.beginPath();
+    dctx.arc(sx, sy, 34, -Math.PI/2, -Math.PI/2 + Math.PI*2*Math.min(S.hold,1));
+    dctx.stroke();
+
+    // band marker: a thin tick that slides as your hold rises
+    const ang = -Math.PI/2 + Math.PI*2*S.hold;
+    dctx.fillStyle = 'rgba(240,160,75,0.9)';
+    dctx.beginPath();
+    dctx.arc(sx + Math.cos(ang)*34, sy + Math.sin(ang)*34, 1.8, 0, Math.PI*2);
+    dctx.fill();
+  }
+
+  // prompt to stand here
+  const pr = document.getElementById('prompt');
+  if (S.mode === 'approach' && near > 0.35){
+    pr.textContent = S.sealed.has(S.station) ? 'station already held' : 'hold to enter  ·  overshoot and it resets';
+    pr.classList.add('show');
+  } else if (S.mode === 'approach'){
+    pr.textContent = 'walk to the next station';
+    pr.classList.add('show');
+  } else {
+    pr.classList.remove('show');
+  }
+}
+
+/* ---------- dwell view: the station you're inside ---------- */
+function drawDwell(dt){
+  const st = STATIONS[S.station];
+  const k = S.t; // seconds in dwell
+
+  // the frame is now a window: colder, closer, emptier
+  const g = dctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0, '#05070d');
+  g.addColorStop(0.5, '#080b12');
+  g.addColorStop(1, '#04050a');
+  dctx.fillStyle = g;
+  dctx.fillRect(0,0,W,H);
+
+  // receding rails: the station's own geometry, drawn as lines that leave you
+  const vpx = W * 0.5, vpy = H * 0.46;
+  const n = 16;
+  dctx.lineWidth = 0.8;
+  for (let i = 0; i < n; i++){
+    const u = i / (n - 1);
+    const spread = (u - 0.5) * 2;
+    const x0 = vpx + spread * W * 0.62;
+    const y0 = H * 1.02;
+    const ph = Math.sin(k * 0.55 + i * 0.9);
+    dctx.strokeStyle = `rgba(58,66,80,${0.18 + 0.18 * (1 - Math.abs(spread))})`;
+    dctx.beginPath();
+    dctx.moveTo(x0, y0);
+    dctx.lineTo(vpx + spread * 18 + ph * 9, vpy + 30);
+    dctx.stroke();
+  }
+
+  // horizon tick — the only thing at eye level
+  const hw = (W - M*2) * 0.72;
+  dctx.strokeStyle = `rgba(183,194,192,${0.22 + 0.10*Math.sin(k*0.8)})`;
+  dctx.lineWidth = 1;
+  dctx.beginPath();
+  dctx.moveTo(W/2 - hw/2, vpy);
+  dctx.lineTo(W/2 + hw/2, vpy);
+  dctx.stroke();
+
+  // the one light: the seam you came through
+  const pulse = 0.5 + 0.5*Math.sin(k * 1.1);
+  const lg = dctx.createRadialGradient(W/2, vpy, 0, W/2, vpy, Math.min(W,H)*0.28);
+  lg.addColorStop(0, `rgba(240,160,75,${0.16 + 0.10*pulse})`);
+  lg.addColorStop(1, 'rgba(240,160,75,0)');
+  dctx.fillStyle = lg;
+  dctx.fillRect(0,0,W,H);
+
+  // the station name, letter-spaced, set in the middle distance
+  dctx.save();
+  dctx.textAlign = 'center';
+  dctx.fillStyle = 'rgba(227,233,229,0.10)';
+  const fs = Math.min(W * 0.055, 34);
+  dctx.font = `400 ${fs}px "Iowan Old Style", Georgia, serif`;
+  const name = st.name.toUpperCase();
+  const sp = fs * 0.30;
+  let total = 0;
+  for (const ch of name) total += dctx.measureText(ch).width + sp;
+  let cx = W/2 - total/2;
+  for (const ch of name){
+    const w = dctx.measureText(ch).width;
+    dctx.fillStyle = `rgba(227,233,229,${0.70 + 0.16*Math.sin(k*0.6)})`;
+    dctx.fillText(ch, cx + w/2, vpy + 86);
+    cx += w + sp;
+  }
+  dctx.fillStyle = 'rgba(125,138,132,0.55)';
+  dctx.font = '9px ui-monospace, Menlo, monospace';
+  dctx.fillText(`—  ${st.note}  —`, W/2, vpy + 112);
+  dctx.restore();
+
+  // dwell countdown bar
+  const DWELL = 5.2;
+  const frac = Math.min(S.t / DWELL, 1);
+  dctx.fillStyle = 'rgba(58,66,80,0.5)';
+  dctx.fillRect(M, H - M*2.4, W - M*2, 1);
+  dctx.fillStyle = 'rgba(240,160,75,0.80)';
+  dctx.fillRect(M, H - M*2.4, (W - M*2) * frac, 1);
+
+  document.getElementById('prompt').classList.remove('show');
+}
+
+/* ---------- reveal: the vantage is withdrawn ---------- */
+function drawReveal(dt){
+  S.reveal = Math.min(1, S.reveal + dt / 3.0);
+  const r = S.reveal;
+
+  // last view, flattening into a lithograph of itself
+  const g = dctx.createLinearGradient(0,0,W,H);
+  g.addColorStop(0, '#05060b');
+  g.addColorStop(1, '#0b0e16');
+  dctx.fillStyle = g;
+  dctx.fillRect(0,0,W,H);
+
+  // contour lines: the elevation you spent, drawn as stacked traces
+  const n = 26;
+  for (let i = 0; i < n; i++){
+    const u = i / (n-1);
+    const y = H * (0.30 + u * 0.52);
+    const fade = 1 - Math.abs(u - 0.5) * 1.3;
+    dctx.beginPath();
+    for (let x = 0; x <= W; x += 8){
+      const nx = x / W;
+      const wob = Math.sin(nx * 9 + i * 0.7 + now * 0.0006) * (6 + u*8)
+                * Math.sin(nx * 3.1 + i * 0.3);
+      if (x === 0) dctx.moveTo(x, y + wob); else dctx.lineTo(x, y + wob);
+    }
+    dctx.strokeStyle = `rgba(${Math.round(125+r*80)},${Math.round(138+r*30)},${Math.round(132)},${0.06 + 0.30*(1-r) * Math.max(0,fade)})`;
+    dctx.lineWidth = i === 13 ? 1.4 : 0.6;
+    dctx.stroke();
+  }
+
+  // the one amber seam: horizontal, a perimeter that never closes
+  const seamY = H * 0.5 + Math.sin(now*0.0005) * 12;
+  const openBy = r * r;
+  dctx.strokeStyle = `rgba(240,160,75,${0.25 + 0.6*(1-openBy)})`;
+  dctx.lineWidth = 1.2;
+  dctx.beginPath();
+  dctx.moveTo(M + openBy * (W - M*2) * 0.5 - (W-M*2)*0.5*(1-openBy), seamY);
+  dctx.lineTo(W - M - openBy * (W - M*2) * 0.5 + (W-M*2)*0.5*(1-openBy), seamY);
+  dctx.stroke();
+
+  // text
+  dctx.save();
+  dctx.textAlign = 'center';
+  dctx.fillStyle = `rgba(227,233,229,${0.10 + 0.7*Math.min(1, r*1.6)})`;
+  dctx.font = `400 ${Math.min(W*0.045, 26)}px "Iowan Old Style", Georgia, serif`;
+  dctx.fillText('seven stations sealed', W/2, H*0.5 - 44);
+  dctx.fillStyle = `rgba(240,160,75,${0.12 + 0.55*Math.min(1, r*1.6)})`;
+  dctx.font = '9.5px ui-monospace, Menlo, monospace';
+  dctx.fillText(`${S.overshoots} overshoot${S.overshoots === 1 ? '' : 's'} on the way up`, W/2, H*0.5 - 22);
+  dctx.fillStyle = `rgba(125,138,132,${0.15 + 0.55*Math.min(1, r*1.6)})`;
+  dctx.font = '9.5px ui-monospace, Menlo, monospace';
+  dctx.fillText('N O   V I E W   F R O M   H E R E', W/2, H*0.5 + 30);
+  dctx.fillText('press  R  to begin the hill again', W/2, H*0.5 + 58);
+  dctx.restore();
+}
+
+/* ============================================================
+   UPDATE
+   ============================================================ */
+let now = performance.now();
+let last = now;
+
+function update(dt){
+  updateFlicker(dt);
+
+  // pointer velocity (normalised)
+  P.vx = (P.x - P.px) / Math.max(dt, 0.001);
+  P.vy = (P.y - P.py) / Math.max(dt, 0.001);
+  P.px = P.x; P.py = P.y;
+
+  // ambient tremble: the frame is never perfectly still
+  S.tremble += dt;
+  S.drift += dt * 0.17;
+
+  // text line pacing
+  S.lineT += dt;
+  if (S.lineT > 11.5){
+    S.lineT = 0;
+    S.lineIdx = (S.lineIdx + 1) % LINES.length;
+    const el = document.getElementById('line');
+    el.style.transition = 'none'; el.style.opacity = '0';
+    setTimeout(() => {
+      el.textContent = LINES[S.lineIdx][0] + '   ' + LINES[S.lineIdx][1];
+      el.style.transition = 'opacity 1.6s ease';
+      el.style.opacity = '1';
+    }, 120);
+  }
+
+  if (S.mode === 'approach'){
+    const st = STATIONS[S.station];
+    const dist = Math.hypot(P.x - st.x, P.y - st.y);
+    const near = Math.pow(Math.max(0, 1 - dist / 0.42), 1.6);
+
+    if (P.down && near > 0.25 && !S.sealed.has(S.station)){
+      // hold rises; past the band it collapses
+      const rate = 0.44 + near * 0.55;
+      S.hold += dt * rate;
+
+      S.holdOK += (S.hold >= 0.90 ? dt : -dt * 2.2);
+      if (S.holdOK < 0) S.holdOK = 0;
+
+      if (S.hold >= 1.16){
+        // overshoot: you pushed through the threshold instead of holding at it
+        S.hold = 0;
+        S.holdOK = 0;
+        S.overshoots++;
+        flashInterlude();
+      } else if (S.hold >= 1.0 && S.holdOK > 0.10){
+        // the seal only takes if you *stopped* at the seam, not passed it
+        S.mode = 'sealing';
+        S.t = 0;
+      }
+    } else {
+      // releasing before the seam lets it slip back — a vantage is never stored
+      S.hold = Math.max(0, S.hold - dt * 1.9);
+      S.holdOK = Math.max(0, S.holdOK - dt * 1.4);
+    }
+  }
+
+  if (S.mode === 'sealing'){
+    S.t += dt;
+    if (S.t > 0.55){
+      S.sealed.add(S.station);
+      updateSealedChrome();
+      S.mode = 'dwell';
+      S.t = 0;
+      S.hold = 0;
+      S.holdOK = 0;
+    }
+  }
+
+  if (S.mode === 'dwell'){
+    S.t += dt;
+    if (S.t > 5.2){
+      const next = S.station + 1;
+      if (next < STATIONS.length){
+        S.station = next;
+        S.mode = 'approach';
+        S.t = 0;
+      } else {
+        beginReveal();
+      }
+    }
+  }
+
+  if (S.mode === 'reveal'){
+    S.t += dt;
+  }
+}
+
+let ilTimer = null;
+function flashInterlude(){
+  const il = document.getElementById('interlude');
+  il.classList.add('on');
+  clearTimeout(ilTimer);
+  ilTimer = setTimeout(() => il.classList.remove('on'), 130);
+}
+
+function updateSealedChrome(){
+  document.getElementById('stn').textContent =
+    String(Math.min(S.station + 1, 7)).padStart(2,'0') + ' / 07';
+  document.getElementById('elev').textContent =
+    String(elevationOf(S.station)).padStart(4,'0');
+  document.getElementById('sealed').textContent = S.sealed.size + ' / 7';
+  const d = Math.floor(S.dwell || 0);
+  document.getElementById('dwell').textContent =
+    String(Math.floor(S.t / 60)).padStart(2,'0') + ':' +
+    String(Math.floor(S.t % 60)).padStart(2,'0');
+}
+
+function render(){
+  dctx.setTransform(DPR,0,0,DPR,0,0);
+  dctx.clearRect(0,0,W,H);
+
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+
+  if (S.mode === 'approach') drawApproach(S.hold);
+  else if (S.mode === 'sealing'){
+    // brief overexposure at the moment of sealing
+    const k = S.t / 0.55;
+    drawApproach(1);
+    dctx.fillStyle = `rgba(240,160,75,${0.55 * (1-k)})`;
+    dctx.fillRect(0,0,W,H);
+  }
+  else if (S.mode === 'dwell') drawDwell(dt);
+  else if (S.mode === 'reveal') drawReveal(dt);
+
+  // paper tremble: sub-pixel jitter, never enough to notice consciously
+  const jx = Math.sin(now * 0.013) * 0.35 + (Math.random()-0.5)*0.5;
+  const jy = Math.cos(now * 0.017) * 0.35 + (Math.random()-0.5)*0.5;
+  stage.style.transform = `translate(${jx.toFixed(2)}px, ${jy.toFixed(2)}px)`;
+
+  // chrome updates
+  if (S.mode === 'approach' || S.mode === 'sealing'){
+    document.getElementById('stn').textContent =
+      String(S.station + 1).padStart(2,'0') + ' / 07';
+    document.getElementById('elev').textContent =
+      String(elevationOf(S.station)).padStart(4,'0');
+    const vv = -18 + S.station * 7.4 + Math.sin(now*0.0004)*0.6;
+    document.getElementById('viewang').textContent =
+      (vv >= 0 ? '+' : '') + vv.toFixed(1) + '°';
+    document.getElementById('seamdam').textContent =
+      String(Math.round(S.hold * 1000)).padStart(3,'0');
+  } else if (S.mode === 'dwell'){
+    document.getElementById('viewang').textContent = '—00.0°';
+    document.getElementById('seamdam').textContent = '100';
+    const d = Math.floor(S.t);
+    document.getElementById('dwell').textContent =
+      String(Math.floor(d / 60)).padStart(2,'0') + ':' + String(d % 60).padStart(2,'0');
+  }
+}
+
+function loop(){
+  now = performance.now();
+  update(Math.min(0.05, (now - last) / 1000));
+  render();
+  requestAnimationFrame(loop);
+}
+
+function resetPiece(){
+  S.mode = 'approach'; S.station = 0; S.t = 0; S.hold = 0; S.holdOK = 0;
+  S.sealed.clear(); S.reveal = 0; S.all = false;
+  document.getElementById('line').textContent = LINES[0][0] + '   ' + LINES[0][1];
+  updateSealedChrome();
+}
+
+window.addEventListener('resize', () => { resize(); });
+
+/* ---------- boot ---------- */
+document.getElementById('line').textContent = LINES[0][0] + '   ' + LINES[0][1];
+document.getElementById('line').style.opacity = '1';
+document.getElementById('line').style.transition = 'opacity 1.6s ease';
+document.getElementById('elev').textContent = String(elevationOf(0)).padStart(4,'0');
+resize();
+updateSealedChrome();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

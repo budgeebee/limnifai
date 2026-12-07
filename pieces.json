@@ -430,5 +430,9 @@
   {
     "file": "titration.html",
     "title": "Titration"
+  },
+  {
+    "file": "vantage.html",
+    "title": "Vantage"
   }
 ]
