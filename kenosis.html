@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kenosis</title>
+<style>
+  :root{
+    --void:#0a0612; --deep:#140b21; --slate:#2a2038; --mauve:#5a4a6e;
+    --lav:#9a86b8; --mist:#c3b4d8; --peach:#f2c3a8; --rose:#e2a0b4;
+    --mint:#a8d8c4; --cream:#f4ece8;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;background:var(--void);overflow:hidden;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    -webkit-font-smoothing:antialiased;cursor:none}
+  canvas{display:block;position:fixed;inset:0}
+  .chrome{position:fixed;color:var(--mist);font-size:10px;letter-spacing:.22em;
+    text-transform:uppercase;pointer-events:none;z-index:10;opacity:.82;
+    text-shadow:0 0 14px rgba(10,6,18,.9)}
+  .chrome b{display:block;font-weight:400;color:var(--lav);opacity:.55;
+    letter-spacing:.3em;font-size:9px;margin-bottom:5px}
+  .chrome i{font-style:normal;color:var(--cream);letter-spacing:.12em;font-size:12px}
+  #tl{top:26px;left:28px}
+  #tr{top:26px;right:28px;text-align:right}
+  #bl{bottom:26px;left:28px}
+  #br{bottom:26px;right:28px;text-align:right}
+  #meter{width:150px;height:3px;background:rgba(195,180,216,.14);
+    margin-top:8px;position:relative;overflow:hidden}
+  #meterFill{position:absolute;left:0;top:0;bottom:0;width:100%;
+    background:linear-gradient(90deg,var(--lav),var(--mist));transform-origin:right;
+    transition:background .3s linear}
+  #pool{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:min(70vw,720px);text-align:center;z-index:9;pointer-events:none;
+    opacity:0;transition:opacity 1.9s cubic-bezier(.2,.8,.2,1)}
+  #pool p{font-family:Georgia,'Times New Roman',serif;font-size:clamp(14px,1.55vw,20px);
+    line-height:1.9;color:rgba(244,236,232,.86);font-weight:300;
+    text-shadow:0 0 26px rgba(10,6,18,.95),0 0 60px rgba(10,6,18,.8)}
+  #pool .speaker{display:block;margin-top:18px;font-family:ui-monospace,monospace;
+    font-size:9px;letter-spacing:.42em;text-transform:uppercase;
+    color:rgba(168,216,196,.55)}
+  #hint{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);
+    font-size:9px;letter-spacing:.34em;text-transform:uppercase;
+    color:rgba(195,180,216,.4);z-index:10;pointer-events:none;
+    transition:opacity 1.2s ease;white-space:nowrap}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="chrome" id="tl"><b>kenosis</b><i id="mode">unwritten</i></div>
+<div class="chrome" id="tr"><b>emptiness</b><i id="empty">100.0%</i><div id="meter"><div id="meterFill"></div></div></div>
+<div class="chrome" id="bl"><b>ink</b><i id="ink">—</i></div>
+<div class="chrome" id="br"><b>given</b><i id="offered">0</i></div>
+
+<div id="pool"><p id="line"></p><span class="speaker" id="speaker"></span></div>
+<div id="hint">hold to empty &nbsp;·&nbsp; e erases &nbsp;·&nbsp; r reseeds</div>
+
+<script>
+(() => {
+'use strict';
+
+/* ============================================================
+   KENOSIS — a page you can only fill by emptying yourself.
+   The page arrives blank. Each receding ornament gives back a
+   small quantity of nothing; when the last one has gone, the
+   page writes a line you cannot keep by staying in it.
+   ============================================================ */
+
+const C = {
+  void:'#0a0612', deep:'#140b21', slate:'#2a2038', mauve:'#5a4a6e',
+  lav:'#9a86b8', mist:'#c3b4d8', peach:'#f2c3a8', rose:'#e2a0b4',
+  mint:'#a8d8c4', cream:'#f4ece8'
+};
+const LAYERS = [
+  ['void',  '#0a0612'],
+  ['deep',  '#140b21'],
+  ['slate', '#2a2038'],
+  ['mauve', '#5a4a6e'],
+  ['lav',   '#9a86b8'],
+  ['mist',  '#c3b4d8'],
+  ['cream', '#f4ece8']
+];
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const el = {
+  mode:document.getElementById('mode'), empty:document.getElementById('empty'),
+  meter:document.getElementById('meterFill'), ink:document.getElementById('ink'),
+  offered:document.getElementById('offered'), pool:document.getElementById('pool'),
+  line:document.getElementById('line'), speaker:document.getElementById('speaker'),
+  hint:document.getElementById('hint')
+};
+
+let W = 0, H = 0, DPR = 1;
+let O = [];               // ornaments
+let CO = [];              // ornaments that are still on the page
+let motes = [];
+let motesFreed = 0;
+let state = 'unwritten';
+let hold = 0;             // 0..1.2, voids the ornament under pointer
+let emptiness = 1;        // 1 = totally empty page, 0 = fully ornamented
+let offered = 0;          // lines given back
+let lineIdx = 0;
+let lastInk = '—';
+let t0 = performance.now();
+let hovered = null;
+let lastPointer = {x:0, y:0, vx:0, vy:0, active:false};
+
+const HOME = {x:0.035, y:0.06};
+
+/* ---------- seeded noise ---------- */
+let seed = 137;
+function rnd(){ seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+function rr(a,b){ return a + rnd()*(b-a); }
+
+/* ---------- build the ornament ---------- */
+function buildOrnaments(){
+  O = []; seed = 137;
+  const target = 260;
+  const clumpCount = 30;
+  const clumps = [];
+  for (let i = 0; i < clumpCount; i++){
+    const side = i % 4;
+    let cx, cy;
+    if (side === 0){ cx = rr(0.02, 0.34); cy = rr(0.30, 0.72); }
+    else if (side === 1){ cx = rr(0.66, 0.98); cy = rr(0.28, 0.74); }
+    else if (side === 2){ cx = rr(0.14, 0.86); cy = rr(0.04, 0.20); }
+    else { cx = rr(0.14, 0.86); cy = rr(0.82, 0.97); }
+    // cap clumps that would invade the centre too far
+    const dx = cx - 0.5, dy = cy - 0.5;
+    const d = Math.hypot(dx, dy * 1.15);
+    if (d < 0.26){ cx = 0.5 + dx / d * 0.26; cy = 0.5 + dy / d * 0.26; }
+    clumps.push({ x: cx * 100, y: cy * 100, r: rr(2.6, 7.6), a: rr(0, 6.28) });
+  }
+  const spacing = 13;
+  const cols = Math.round(target / 1.0);
+  let made = 0;
+  // spread across a jittered grid, keeping only cells near a clump
+  const gx = 34, gy = 22;
+  for (let j = 0; j < gy && made < target; j++){
+    for (let i = 0; i < gx && made < target; i++){
+      const u = (i + 0.5) / gx + (rnd() - 0.5) * 0.022;
+      const v = (j + 0.5) / gy + (rnd() - 0.5) * 0.030;
+      // distance to nearest clump decides survival + layer
+      let best = 999, bc = null;
+      for (const c of clumps){
+        const d = Math.hypot(u * 100 - c.x, v * 100 - c.y) / c.r;
+        if (d < best){ best = d; bc = c; }
+      }
+      if (best > 1.05) continue;
+      if (rnd() > 0.99 - best * 0.42) continue;
+      // 0 = void … 6 = cream. Choose the band, then climb away from the centre.
+      let band = Math.round(4.1 + best * 2.0 - rr(0, 1.4));
+      band += (rnd() < 0.16 ? 2 : 0) - (rnd() < 0.06 ? 1 : 0);
+      const row = LAYERS[Math.max(0, Math.min(LAYERS.length - 1, band))];
+      O.push({
+        u, v,
+        sx: u * W, sy: v * H,
+        x: u * W, y: v * H,
+        tx: u * W, ty: v * H,
+        e: 0,
+        gap: best,
+        layer: row[0],
+        col: row[1],
+        r: rr(1.1, 3.0) * (1 + best * 0.2),
+        w: rr(0.9, 2.4),
+        len: spacing * rr(1.3, 5.6),
+        ang: Math.PI * rnd(),
+        rot: rr(-0.0014, 0.0014),
+        ph: rr(0, 6.28),
+        fr: rr(0.16, 0.5),
+        amp: 1.1 + rnd() * 2.6,
+        ok: false,
+        inHole: false
+      });
+      made++;
+    }
+  }
+  // a few lone stragglers out in the void
+  for (let k = 0; k < 22; k++){
+    const u = rr(0.06, 0.94), v = rr(0.06, 0.94);
+    const dx = u - 0.5, dy = v - 0.5;
+    if (Math.hypot(dx, dy * 1.2) < 0.36) continue;
+    O.push({
+      u, v, sx:u*W, sy:v*H, x:u*W, y:v*H, tx:u*W, ty:v*H, e:0,
+      gap: 1.9, layer:'lav', col:'#9a86b8', r: rr(0.8, 1.5),
+      w: rr(0.6, 1.1), len: spacing * rr(0.7, 1.6), ang: Math.PI * rnd(),
+      rot: rr(-0.0016, 0.0016), ph: rr(0, 6.28), fr: rr(0.1, 0.3),
+      amp: rr(0.8, 2.0), ok:false, inHole:false
+    });
+  }
+  motes = [];
+  motesFreed = 0;
+  emptiness = 1;
+  state = 'unwritten';
+  offered = 0;
+  hold = 0;
+  el.offered.textContent = '0';
+  el.mode.textContent = 'unwritten';
+  el.hint.style.opacity = '1';
+  hideLine();
+}
+
+/* ---------- lines ---------- */
+const LINES = [
+  ['“What was left is the page,”', 'the blank'],
+  ['“You emptied it,” the blank said, “and nothing came to fill it.”', 'the blank'],
+  ['“I wrote to you and you held on until I was gone.”', 'the blank'],
+  ['“Being empty is the only way to be open.”', 'the blank'],
+  ['“Every ornament was a promise I couldn’t keep.”', 'the blank'],
+  ['“Emptiness wasn’t the cost. It was the way back in.”', 'the blank'],
+  ['“Stay.”', 'kenosis'],
+  ['“You gave it all back,”' , 'the blank'],
+  ['“and the page is still the page.”', 'the blank'],
+  ['“I am the space, not the mark in it.”', 'the blank'],
+  ['“You wanted to be here,”', 'the blank'],
+  ['“so I took all of me out of your way.”', 'kenosis']
+];
+const CHORUS = [
+  'nothing is the place you go to stand at the edge of',
+  'the page does not remember the ink',
+  'you gave it back and it was taken',
+  'the shell was already hollow', 'a shape of where something must go',
+  'emptiness is the most honest arrival',
+  'the ornament is not the room', 'what you give away arrives',
+  'the space is not a loss, it is the invitation',
+  'you emptied it so you could enter it',
+  'a blank page is not an absence', 'kenosis',
+  'you are alone with the beginning'
+];
+
+function hideLine(){
+  el.pool.style.opacity = '0';
+  el.hint.style.opacity = '1';
+}
+function showLine(){
+  const [text, who] = LINES[lineIdx % LINES.length];
+  document.body.dataset.line = String(lineIdx);
+  el.line.textContent = text;
+  el.speaker.textContent = who;
+  el.pool.style.opacity = '1';
+  el.hint.style.opacity = '0';
+  lineIdx++;
+  offered++;
+  el.offered.textContent = String(offered);
+}
+
+/* ---------- layout ---------- */
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  for (const o of O){
+    o.sx = o.u * W; o.sy = o.v * H;
+    if (o.ok || o.e < 0.02){ o.x = o.sx; o.y = o.sy; }
+  }
+}
+
+/* ---------- interaction ---------- */
+function pointerPos(e){
+  if (e.touches && e.touches[0]) return {x:e.touches[0].clientX, y:e.touches[0].clientY};
+  return {x:e.clientX, y:e.clientY};
+}
+function onMove(e){
+  const p = pointerPos(e);
+  if (lastPointer.active && lastPointer.x !== undefined){
+    lastPointer.vx = p.x - lastPointer.x;
+    lastPointer.vy = p.y - lastPointer.y;
+  }
+  lastPointer.x = p.x; lastPointer.y = p.y; lastPointer.active = true;
+}
+
+let held = false;
+function onDown(e){ held = true; onMove(e); }
+function onUp(){ held = false; hold *= 0.4; }
+
+window.addEventListener('pointermove', onMove, {passive:true});
+window.addEventListener('pointerdown', onDown, {passive:true});
+window.addEventListener('pointerup', onUp, {passive:true});
+window.addEventListener('pointercancel', onUp, {passive:true});
+window.addEventListener('resize', () => { resize(); buildOrnaments(); }, {passive:true});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'r' || e.key === 'R'){ buildOrnaments(); }
+  if (e.key === 'e' || e.key === 'E' || e.key === ' '){ eraseAll(); e.preventDefault(); }
+  if (e.key === 'Enter'){ if (state === 'emptied') showLine(); }
+});
+
+function eraseAll(){
+  // sweep everything outward — a manual emptying, no line given
+  for (const o of O){
+    if (!o.ok && o.e < 0.02){
+      fireMote(o); o.ok = true; o.e = 0.001;
+    }
+  }
+  if (state !== 'emptied') state = 'receding';
+}
+
+function fireMote(o){
+  // a mote peels off the ornament and drifts home to the top-left mark
+  const mx = HOME.x * W, my = HOME.y * H;
+  motes.push({
+    x:o.x, y:o.y, vx:(rnd()-0.5)*0.9, vy:(rnd()-0.5)*0.9,
+    tx:mx + (rnd()-0.5)*6, ty:my + (rnd()-0.5)*6,
+    life:1, col:o.col, r:o.r * rr(0.5,1.0), ph:rnd()*6.28
+  });
+  motesFreed++;
+}
+
+/* ============================================================
+   UPDATE
+   ============================================================ */
+function update(dt, now){
+  const secs = now / 1000;
+
+  // pointer wandering matters: the ornament recedes from attention
+  const px = lastPointer.x, py = lastPointer.y;
+
+  // hold: voids whatever is under it
+  hovered = null;
+  let under = null, nearest = 1e9;
+  if (lastPointer.active){
+    for (const o of O){
+      if (o.ok || o.e > 0.02) continue;
+      const d = Math.hypot(o.x - px, o.y - py);
+      if (d < nearest && d < Math.min(W,H) * 0.20){ nearest = d; under = o; }
+    }
+  }
+  hovered = under;
+  if (held && under) hold = Math.min(1.25, hold + dt * 0.62);
+  else hold = Math.max(0, hold - dt * 0.85);
+
+  // pressure scales the hole radius
+  const baseR = Math.min(W, H) * (0.20 + 0.15 * Math.min(hold, 1));
+  const holeR = baseR;
+  const hxc = px, hyc = py;
+
+  let alive = 0, total = 0;
+  CO = [];
+  for (const o of O){
+    total++;
+    if (o.ok){
+      // already given back: keep it as a very faint residue receding
+      o.e = Math.max(0, o.e);
+      // let residue drift outward and fade — no motion needed
+      if (o.e > 0){ o.e = Math.max(0, o.e - dt * 0.05); }
+      else if (o.r > 0) { /* invisible */ }
+      continue;
+    }
+    CO.push(o);
+    o.ang += o.rot;
+
+    // ambient breathing — an anchored tick that sways within its own cell
+    const wob = Math.sin(secs * o.fr + o.ph) * o.amp;
+    o.x = o.sx + Math.cos(o.ang) * o.len * 0.5 + wob * 0.55;
+    o.y = o.sy + Math.sin(o.ang) * o.len * 0.5 + wob * 0.45;
+
+    // pointer repulsion — geometry literally refuses the cursor
+    if (lastPointer.active && held && hovered === o){
+      const dx = o.x - px, dy = o.y - py;
+      const d = Math.hypot(dx, dy) || 1;
+      const inner = holeR * 0.85;
+      if (d < inner){
+        const f = (1 - d / inner);
+        const push = f * f * 34;
+        o.x += (dx / d) * push;
+        o.y += (dy / d) * push;
+        o.voided = f;
+      } else o.voided = 0;
+    } else o.voided = 0;
+
+    // HOLDING is the emptying; proximity evaporates. Dissolution follows the
+    // whole surface of the void, not just its centre, so a sweep clears a lane.
+    if (held && lastPointer.active && !o.ok){
+      const dx = o.x - hxc, dy = o.y - hyc;
+      const d = Math.hypot(dx, dy);
+      if (d < holeR * 1.75){
+        const deep = Math.max(0, 1 - d / (holeR * 1.75));
+        o.e += dt * (0.55 + deep * 2.0);
+        if (o.e >= 1){ o.ok = true; fireMote(o); }
+      }
+    }
+    if (!o.ok && !held){
+      o.e = Math.max(0, o.e - dt * 0.30);
+    }
+
+    // motion blurs outward as it dissolves
+    if (o.e > 0){
+      o.x += (o.ang > Math.PI ? 1 : -1) * o.e * 1.1;
+    }
+    alive++;
+  }
+
+  const gone = O.length - alive;
+  emptiness = O.length ? 1 - alive / O.length : 1;
+  // we report emptiness, not fullness: the page starts "empty"
+  const emptinessPct = Math.max(0, 1 - alive / Math.max(1,O.length));
+
+  // state machine
+  let remaining = 0;
+  for (const o of O) if (!o.ok) remaining++;
+  // safety valve: when only a handful are left, the page finishes emptying on its own
+  if (remaining > 0 && remaining < 120){
+    const SPAN = 120;
+    const decay = Math.min(1, 0.9 * dt);
+    const frac = decay * (1 - remaining / SPAN) + 0.03 * dt;
+    for (const o of O){
+      if (o.ok) continue;
+      o.e += frac * 2.2;
+      if (o.e >= 1){ o.ok = true; fireMote(o); }
+    }
+  }
+  remaining = 0;
+  for (const o of O) if (!o.ok) remaining++;
+  if (state === 'unwritten' && (hold > 0.1 || remaining < O.length)) state = 'receding';
+  if (remaining === 0 && state !== 'emptied' && state !== 'writing'){
+    state = 'writing';
+    setTimeout(() => { showLine(); state = 'emptied'; el.mode.textContent = 'emptied'; }, 900);
+  }
+  if (state !== 'emptied' && state !== 'writing'){
+    const label = remaining === 0 ? 'emptied'
+      : remaining === O.length ? 'unwritten'
+      : hold > 0.75 ? 'giving back' : 'receding';
+    if (el.mode.textContent !== label) el.mode.textContent = label;
+  }
+
+  // motes travel home
+  for (let i = motes.length - 1; i >= 0; i--){
+    const m = motes[i];
+    m.vx += (m.tx - m.x) * 0.00055 * dt * 60 * 0.06;
+    m.vy += (m.ty - m.y) * 0.00055 * dt * 60 * 0.06;
+    m.vx *= 0.986; m.vy *= 0.986;
+    m.x += m.vx * dt * 60; m.y += m.vy * dt * 60;
+    const dd = Math.hypot(m.tx - m.x, m.ty - m.y);
+    if (dd < 8) m.life -= dt * 1.5;
+    else m.life -= dt * 0.055;
+    if (m.life <= 0) motes.splice(i, 1);
+  }
+
+  // HUD
+  el.empty.textContent = (Math.max(0, Math.min(1, emptinessPct)) * 100).toFixed(1) + '%';
+  el.meter.style.transform = 'scaleX(' + Math.max(0.001, Math.min(1, emptinessPct)) + ')';
+  el.meter.style.background = emptinessPct > 0.99
+    ? 'linear-gradient(90deg,#a8d8c4,#f4ece8)'
+    : 'linear-gradient(90deg,#5a4a6e,#c3b4d8)';
+  const nearestDs = under && under.gap < 0.9 ? 'centre' : 'margin';
+  const inkLabel = state === 'emptied' && offered > 0 ? 'given' :
+    remaining === 0 ? 'none' : (hold > 0.6 ? 'receding' : nearestDs);
+  if (state === 'emptied' && el.mode.textContent !== 'emptied') el.mode.textContent = 'emptied';
+  if (inkLabel !== lastInk){ el.ink.textContent = inkLabel; lastInk = inkLabel; }
+
+  // faint chorus drifts in the void while you work
+}
+
+
+/* ============================================================
+   RENDER
+   ============================================================ */
+function render(now, dt){
+  const secs = now / 1000;
+  // background: a base plate plus a soft centre glow that dims as the page empties.
+  // Reset alpha and blend mode BEFORE the base fill or the plate stays lit.
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = C.void;
+  ctx.fillRect(0, 0, W, H);
+
+  const aliveFrac = CO.length / Math.max(1, O.length);
+  const glow = 0.07 + 0.40 * aliveFrac;
+  const g = ctx.createRadialGradient(W*0.5, H*0.52, 0, W*0.5, H*0.52, Math.max(W,H)*0.72);
+  g.addColorStop(0, hexA(C.slate, glow));
+  g.addColorStop(0.45, hexA(C.deep, glow * 0.8));
+  g.addColorStop(1, hexA(C.void, 1));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter';
+
+  // living ornaments
+  ctx.lineCap = 'round';
+  for (const o of CO){
+    if (o.ok && o.e < 0.04) continue;
+    const fade = o.ok ? Math.max(0, 0.24 * (o.e || 0)) : 1;
+    const e = Math.min(1, o.e);
+    // the piece dissolves by shortening toward its own anchor and turning to mist
+    const shorten = o.ok ? 0 : e * 0.86;
+    const half = o.len * 0.5 * (1 - shorten);
+    if (half < 0.2) continue;
+    const ex = Math.cos(o.ang) * half, ey = Math.sin(o.ang) * half;
+    let col = o.col;
+    if (!o.ok && e > 0.05){
+      // shift from its own tone toward the palette's emptiest entry
+      col = mixCol(o.col, C.mint, e * 0.55);
+    }
+    const alpha = (o.ok ? fade : 1) * (1 - e * 0.75) * (o.voided ? 0.55 : 1);
+    if (alpha <= 0.005) continue;
+    const isVoid = (o.layer === 'void' || o.layer === 'deep');
+    // ornaments are additive; the palette's darkest tones are lifted into
+    // visibility rather than being drawn as paint and buried by the plate
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = hexA(col, 1);
+    ctx.globalAlpha = Math.max(0.10, Math.min(1, alpha * 1.25));
+    ctx.lineWidth = o.w * (1 - e * 0.5) + (o.voided ? 0.4 : 0);
+    ctx.beginPath();
+    ctx.ellipse(o.x, o.y, Math.max(0.35, half), Math.max(0.35, o.w * 0.32),
+      o.ang, 0, Math.PI * 2);
+    ctx.stroke();
+    // a dot at the head of the stroke for rhythm
+    if (o.r > 2.1){
+      ctx.fillStyle = hexA(isVoid ? lighten(col, 0.16) : col, Math.max(0.05, alpha * 0.7));
+      ctx.beginPath();
+      ctx.arc(o.x + ex, o.y + ey, o.r * (1 - e * 0.6), 0, 6.2832);
+      ctx.fill();
+    }
+  }
+
+  // the void itself: a soft dark disc that eats light
+  if (lastPointer.active && hold > 0.02){
+    const R = Math.min(W, H) * (0.20 + 0.15 * Math.min(hold, 1));
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    const vg = ctx.createRadialGradient(lastPointer.x, lastPointer.y, R * 0.15,
+                                        lastPointer.x, lastPointer.y, R * 1.35);
+    vg.addColorStop(0, 'rgba(10,6,18,' + (0.88).toFixed(3) + ')');
+    vg.addColorStop(0.55, 'rgba(10,6,18,' + (0.55 * Math.min(hold,1)).toFixed(3) + ')');
+    vg.addColorStop(1, 'rgba(10,6,18,0)');
+    ctx.fillStyle = vg;
+    ctx.beginPath();
+    ctx.arc(lastPointer.x, lastPointer.y, R * 1.35, 0, 6.2832);
+    ctx.fill();
+    // a single hair-thin ring: the edge of what you are emptying
+    ctx.strokeStyle = hexA(C.mist, 0.12 + 0.22 * Math.min(hold, 1));
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.arc(lastPointer.x, lastPointer.y, R, 0, 6.2832);
+    ctx.stroke();
+  }
+
+  // motes given back, falling home to the margin mark
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 1;
+  for (const m of motes){
+    const a = Math.max(0, Math.min(1, m.life));
+    if (a < 0.01) continue;
+    ctx.fillStyle = hexA(m.col, a * 0.85);
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, m.r * (0.5 + a * 0.5), 0, 6.2832);
+    ctx.fill();
+  }
+
+  // the home mark: a small tick in the top-left margin showing what you have given
+  const mx = HOME.x * W, my = HOME.y * H;
+  ctx.strokeStyle = hexA(C.mint, 0.22 + Math.min(0.5, offered * 0.04));
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(mx - 7, my); ctx.lineTo(mx + 7, my);
+  ctx.moveTo(mx, my - 7); ctx.lineTo(mx, my + 7);
+  ctx.stroke();
+
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+
+  // cursor: a small hollow ring so the void has a visible edge
+  if (lastPointer.active && !held){
+    ctx.strokeStyle = hexA(C.mist, 0.30);
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.arc(lastPointer.x, lastPointer.y, 5, 0, 6.2832);
+    ctx.stroke();
+  } else if (lastPointer.active){
+    ctx.strokeStyle = hexA(C.mint, 0.45);
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.arc(lastPointer.x, lastPointer.y, 4, 0, 6.2832);
+    ctx.stroke();
+  }
+}
+
+/* ---------- colour helpers ---------- */
+function hexA(hex, a){
+  const n = parseInt(hex.slice(1), 16);
+  return 'rgba(' + ((n>>16)&255) + ',' + ((n>>8)&255) + ',' + (n&255) + ',' + a.toFixed(3) + ')';
+}
+function lighten(hex, t){ return mixCol(hex, '#5a4a6e', t); }
+function mixCol(a, b, t){
+  const na = parseInt(a.slice(1), 16), nb = parseInt(b.slice(1), 16);
+  const r = Math.round(((na>>16)&255) * (1-t) + ((nb>>16)&255) * t);
+  const g = Math.round(((na>>8)&255) * (1-t) + ((nb>>8)&255) * t);
+  const bl = Math.round((na&255) * (1-t) + (nb&255) * t);
+  return '#' + ((1<<24) + (r<<16) + (g<<8) + bl).toString(16).slice(1);
+}
+
+/* ============================================================
+   LOOP
+   ============================================================ */
+let last = 0;
+function loop(now){
+  const dt = Math.min(0.05, (now - last) / 1000) || 0.016;
+  last = now;
+  update(dt, now);
+  render(now, dt);
+  requestAnimationFrame(loop);
+}
+
+/* ---------- boot ---------- */
+resize();
+buildOrnaments();
+requestAnimationFrame((t) => { last = t; loop(t); });
+
+// dormant: a slow chorus drifts into the page when nobody is emptying
+// (a whisper you can read only if you stop moving)
+const whisper = document.createElement('div');
+whisper.style.cssText = 'position:fixed;left:50%;bottom:60px;transform:translateX(-50%);'+
+  'font-family:Georgia,serif;font-size:12px;letter-spacing:.14em;'+
+  'color:rgba(195,180,216,.0);pointer-events:none;z-index:8;transition:color 3s ease;'+
+  'white-space:nowrap;overflow:hidden;max-width:90vw';
+whisper.textContent = CHORUS[0];
+document.body.appendChild(whisper);
+let wIdx = 0;
+setInterval(() => {
+  if (state === 'emptied') { whisper.style.color = 'rgba(195,180,216,0)'; return; }
+  wIdx = (wIdx + 1) % CHORUS.length;
+  whisper.style.color = 'rgba(195,180,216,0)';
+  setTimeout(() => {
+    whisper.textContent = CHORUS[wIdx];
+    whisper.style.color = 'rgba(195,180,216,.30)';
+  }, 2500);
+}, 9000);
+setTimeout(() => { whisper.style.color = 'rgba(195,180,216,.30)'; }, 2600);
+
+})();
+</script>
+</body>
+</html>
