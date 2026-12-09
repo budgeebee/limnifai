@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Ambit — the reach you draw</title>
+<style>
+  :root{
+    --void:#0a0705;
+    --deep:#140f09;
+    --umber:#241a10;
+    --ochre:#a8763a;
+    --sienna:#b1573a;
+    --cream:#e8dcc4;
+    --gilt:#f0c884;
+    --ember:#d9743f;
+  }
+  html,body{margin:0;padding:0;height:100%;background:var(--void);overflow:hidden;}
+  body{
+    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    color:var(--cream);
+    -webkit-font-smoothing:antialiased;
+    cursor:none;
+    touch-action:none;
+  }
+  #stage{position:fixed;inset:0;display:block;}
+  .chrome{
+    position:fixed;
+    font-variant-numeric:tabular-nums;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    font-size:10.5px;
+    color:rgba(232,220,196,.42);
+    pointer-events:none;
+    user-select:none;
+    z-index:5;
+  }
+  #topLeft{top:18px;left:20px;}
+  #topLeft b{color:var(--gilt);font-weight:400;letter-spacing:.2em;}
+  #topRight{top:18px;right:20px;text-align:right;}
+  #topRight .num{color:var(--cream);letter-spacing:.08em;}
+  #rules{
+    bottom:22px;left:20px;
+    max-width:min(380px,60vw);
+    line-height:1.85;
+    font-size:10px;
+    letter-spacing:.1em;
+  }
+  #rules .k{color:var(--ochre);}
+  #verdict{
+    bottom:24px;right:22px;text-align:right;
+    transition:color .9s ease, opacity .9s ease;
+    opacity:.55;
+  }
+  #verdict .word{
+    display:block;
+    font-family:"Iowan Old Style", Georgia, serif;
+    text-transform:none;
+    font-size:22px;
+    letter-spacing:.04em;
+    color:var(--cream);
+    opacity:0;
+    transform:translateY(4px);
+    transition:opacity .8s ease, transform .8s ease, color .8s ease;
+  }
+  #verdict.on .word{opacity:.92;transform:translateY(0);}
+  #verdict.on.wide .word{color:var(--ember);}
+  #verdict.on.opt .word{color:var(--gilt);}
+  #verdict.on.mean .word{color:rgba(232,220,196,.78);}
+  #line{
+    position:fixed;
+    left:50%;bottom:76px;
+    transform:translateX(-50%);
+    width:min(760px,84vw);
+    text-align:center;
+    font-size:clamp(13px,1.55vw,17px);
+    line-height:1.75;
+    color:rgba(232,220,196,.0);
+    transition:color 1.6s ease;
+    pointer-events:none;
+    z-index:6;
+    letter-spacing:.015em;
+    font-style:italic;
+  }
+  #line.show{color:rgba(232,220,196,.72);}
+  #line small{
+    display:block;
+    margin-top:.9em;
+    font-style:normal;
+    font-size:9.5px;
+    letter-spacing:.24em;
+    text-transform:uppercase;
+    color:rgba(168,118,58,.65);
+  }
+  #titlecard{
+    position:fixed;inset:0;
+    display:flex;align-items:center;justify-content:center;
+    flex-direction:column;
+    z-index:8;
+    background:radial-gradient(circle at 50% 52%, rgba(20,15,9,.0) 0%, rgba(10,7,5,.86) 74%);
+    transition:opacity 2.4s ease;
+    pointer-events:none;
+  }
+  #titlecard h1{
+    font-weight:400;
+    font-size:clamp(30px,5.2vw,54px);
+    letter-spacing:.36em;
+    margin:0 0 14px 0;
+    color:var(--cream);
+    text-indent:.36em;
+  }
+  #titlecard p{
+    margin:0;
+    font-size:10px;
+    letter-spacing:.3em;
+    text-transform:uppercase;
+    color:rgba(168,118,58,.8);
+  }
+  #titlecard.gone{opacity:0;}
+  .flash{
+    position:fixed;inset:0;background:var(--gilt);
+    opacity:0;pointer-events:none;z-index:7;
+    mix-blend-mode:screen;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="chrome" id="topLeft"><b>AMBIT</b> · the reach you draw</div>
+<div class="chrome" id="topRight">
+  spec <span class="num" id="specNum">—</span><br>
+  gain <span class="num" id="gainNum">0.00</span>
+</div>
+<div class="chrome" id="rules">
+  <span class="k">hold</span> to draw a reach from your hand · <span class="k">drag</span> at a distance to make it eccentric<br>
+  <span class="k">r</span> re-centres the page · <span class="k">space</span> asks the page for a line
+</div>
+<div class="chrome" id="verdict"><span class="word" id="verdictWord"></span></div>
+<div id="line"></div>
+<div class="flash" id="flash"></div>
+<div id="titlecard">
+  <h1>AMBIT</h1>
+  <p>nothing is wide by itself</p>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---------------------------------------------------------------- palette
+  const C = {
+    void:   "#0a0705",
+    deep:   "#140f09",
+    umber:  "#241a10",
+    ochre:  "#a8763a",
+    sienna: "#b1573a",
+    cream:  "#e8dcc4",
+    gilt:   "#f0c884",
+    ember:  "#d9743f"
+  };
+
+  const stage = document.getElementById("stage");
+  const ctx = stage.getContext("2d");
+  const specNum = document.getElementById("specNum");
+  const gainNum = document.getElementById("gainNum");
+  const verdict = document.getElementById("verdict");
+  const verdictWord = document.getElementById("verdictWord");
+  const lineEl = document.getElementById("line");
+  const flashEl = document.getElementById("flash");
+  const titlecard = document.getElementById("titlecard");
+
+  let W = 0, H = 0, DPR = 1;
+
+  // ---------------------------------------------------------------- state
+  const S = {
+    t: 0,
+    last: 0,
+    // the origin: the fixed point the reach is judged against
+    ox: 0, oy: 0,
+    // pointer
+    px: 0, py: 0,
+    held: false,
+    hold: 0,
+    // reach drawn: a radius measured in units of the short edge
+    reach: 0,
+    reachTarget: 0,
+    // the body: an irregular closed contour sampled at 120 angles
+    body: new Float32Array(120),
+    bodyV: new Float32Array(120),
+    // verdict
+    verdictAge: 0,
+    band: [0.5, 0.628],          // optimal ambit, in short-edge units
+    eccentric: false,
+    eccOffset: { x: 0, y: 0, tx: 0, ty: 0, amt: 0 },
+    // presence ring captured at the moment of judgement
+    ghosts: [],
+    lines: 0,
+    lastLineAt: -10,
+    grain: [],
+    flecks: []
+  };
+
+  // ---------------------------------------------------------------- helpers
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const TAU = Math.PI * 2;
+
+  // deterministic wiggle so the contour reads as drawn, not computed
+  function wave(a, seed) {
+    return Math.sin(a * 3 + seed) * 0.5
+         + Math.sin(a * 5 - seed * 1.7) * 0.3
+         + Math.sin(a * 11 + seed * 0.4) * 0.2;
+  }
+
+  // ---------------------------------------------------------------- resize
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    stage.width = Math.floor(W * DPR);
+    stage.height = Math.floor(H * DPR);
+    stage.style.width = W + "px";
+    stage.style.height = H + "px";
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    if (!S.ox) { S.ox = W / 2; S.oy = H / 2; }
+    seedGrain();
+  }
+  window.addEventListener("resize", resize);
+
+  // ---------------------------------------------------------------- grain
+  function seedGrain() {
+    S.grain.length = 0;
+    const count = Math.min(3200, Math.floor((W * H) / 420));
+    for (let i = 0; i < count; i++) {
+      S.grain.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: Math.random() * 1.15 + 0.25,
+        a: Math.random() * 0.05 + 0.012,
+        ph: Math.random() * TAU
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- input
+  function pointer(e) {
+    const p = e.touches ? e.touches[0] : e;
+    if (!p) return;
+    S.px = p.clientX;
+    S.py = p.clientY;
+  }
+
+  stage.addEventListener("pointermove", (e) => {
+    pointer(e);
+    // dragging away from the origin while held re-centres: an ambit you moved
+    if (S.held) {
+      const d = Math.hypot(S.px - S.ox, S.py - S.oy);
+      if (d > Math.max(W, H) * 0.4) {
+        S.eccOffset.tx = (S.px - S.ox) * 0.16;
+        S.eccOffset.ty = (S.py - S.oy) * 0.16;
+      }
+    }
+  }, { passive: true });
+
+  stage.addEventListener("pointerdown", (e) => {
+    pointer(e);
+    S.held = true;
+  });
+  window.addEventListener("pointerup", () => { S.held = false; });
+  window.addEventListener("pointercancel", () => { S.held = false; });
+  window.addEventListener("blur", () => { S.held = false; });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "KeyR") {
+      S.ox = W / 2; S.oy = H / 2;
+      S.eccOffset.tx = 0; S.eccOffset.ty = 0;
+      S.reach = 0; S.reachTarget = 0;
+      S.ghosts.length = 0;
+      verdict.classList.remove("on");
+      say("re-centred · the last reach is kept only as ink", 3400);
+    }
+    if (e.code === "Space") {
+      e.preventDefault();
+      nextLine(true);
+    }
+  });
+
+  // ---------------------------------------------------------------- geometry
+  function eccentricity() {
+    // how far the origin sits from the pointer, relative to the reach
+    const d = Math.hypot(S.px - S.ox - S.eccOffset.x, S.py - S.oy - S.eccOffset.y);
+    return S.reach > 1 ? d / (S.reach * Math.min(W, H)) : 0;
+  }
+
+  function activeOrigin() {
+    return {
+      x: S.ox + S.eccOffset.x,
+      y: S.oy + S.eccOffset.y
+    };
+  }
+
+  // ---------------------------------------------------------------- verdicts
+  // The whole math of the piece lives here: what a reach *means* depends on
+  // the circumference of things inside it, not on its apparent size.
+  function judge(r) {
+    const short = Math.min(W, H);
+    const unit = r / short;                 // radius in short-edge units
+    const roam = 0.4247;                    // cream's half-length, in units
+    const ratio = unit / roam;
+    const area = Math.PI * Math.pow(ratio, 2);
+    const population = Math.max(0, Math.floor(area * 2.6) - 1);
+    const e = eccentricity();
+
+    let word, cls;
+    if (unit < S.band[0]) {
+      word = "too narrow — you drew a habit interior";
+      cls = "narrow";
+    } else if (unit > S.band[1]) {
+      word = "too wide — you drew a room nobody is in";
+      cls = "wide";
+    } else {
+      word = "an ambit someone can live inside";
+      cls = "opt";
+    }
+    return { unit, ratio, area, population, e, word, cls };
+  }
+
+  // ---------------------------------------------------------------- lines
+  const LINES = [
+    "An ambit is not a size. It is the distance a thing may stray and still be the thing.",
+    "The margin is the only part of a page that knows the page ends.",
+    "You cannot widen a home without making a doorway of something else.",
+    "Every boundary is a verb that has stopped moving.",
+    "What tolerates you is measuring you, slowly.",
+    "The reach that fits no one is still a reach, and it is still yours.",
+    "A room becomes an ambit the moment leaving costs as much as staying.",
+    "What is drawn in ink may be redrawn; what is drawn in habit may not.",
+    "The hand knows the scale before the eye agrees to it.",
+    "Some limits are promises. The rest are merely walls that survived.",
+    "To be held at a distance is not the same as being kept.",
+    "The centre is not a place. It is the part that never moved."
+  ];
+
+  function say(text, holdMs = 7000) {
+    lineEl.innerHTML = text + "<small>held, not taken</small>";
+    lineEl.classList.add("show");
+    clearTimeout(say.t);
+    say.t = setTimeout(() => lineEl.classList.remove("show"), holdMs);
+  }
+
+  function nextLine(force) {
+    const now = S.t;
+    if (!force && now - S.lastLineAt < 7) return;
+    const l = LINES[S.lines % LINES.length];
+    S.lines++;
+    S.lastLineAt = now;
+    say(l);
+  }
+
+  // ---------------------------------------------------------------- update
+  function update(dt) {
+    // hold rises only while the pointer is down, and falls with a rumour of lag
+    const target = S.held ? 1 : 0;
+    S.hold = lerp(S.hold, target, S.held ? 1 - Math.pow(0.0015, dt) : 1 - Math.pow(0.0009, dt));
+
+    // the drawn reach trails the hand: it is a measurement, not a cursor
+    S.reachTarget = S.held
+      ? Math.hypot(S.px - S.ox - S.eccOffset.x, S.py - S.oy - S.eccOffset.y)
+      : S.reach * (1 - Math.min(1, dt * 0.55));
+    S.reach = lerp(S.reach, S.reachTarget, 1 - Math.pow(0.0002, dt));
+
+    // eccentric origin drift
+    S.eccOffset.x = lerp(S.eccOffset.x, S.eccOffset.tx, 1 - Math.pow(0.02, dt));
+    S.eccOffset.y = lerp(S.eccOffset.y, S.eccOffset.ty, 1 - Math.pow(0.02, dt));
+
+    // contour: spring each sample toward its target radius
+    const n = S.body.length;
+    const short = Math.min(W, H);
+    const wob = 0.055 + 0.02 * Math.sin(S.t * 0.4);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU;
+      const seed = S.t * 0.16;
+      const targetR = S.reach * (1 + wob * wave(a, seed));
+      const k = 0.16;
+      const d = targetR - S.body[i];
+      S.bodyV[i] += (d * 24 - S.bodyV[i] * 6.4) * dt;
+      S.body[i] += S.bodyV[i] * dt * k;
+    }
+
+    // verdict settle: once the reach stops changing, judge it
+    const still = Math.abs(S.reachTarget - S.reach) < 2.4 && S.reach > 12;
+    S.verdictAge += dt;
+    if (still && S.verdictAge > 0.55) {
+      const v = judge(S.reach);
+      showVerdict(v);
+      S.verdictAge = 0;
+    }
+    if (!S.held && S.reach < 12) {
+      verdict.classList.remove("on");
+    }
+
+    specNum.textContent = S.reach > 12 ? (S.reach / short).toFixed(3) : "—";
+    gainNum.textContent = (S.hold * 0.99).toFixed(2);
+
+    // periodic prompt if the page has gone quiet
+    if (S.t - S.lastLineAt > 26) nextLine(true);
+  }
+
+  let lastVerdict = null;
+  function showVerdict(v) {
+    if (lastVerdict && lastVerdict.word === v.word && lastVerdict.unit === v.unit) return;
+    lastVerdict = v;
+    verdictWord.textContent = v.word;
+    verdict.classList.remove("wide", "opt", "narrow", "mean");
+    verdict.classList.add("on");
+    if (v.cls === "wide") verdict.classList.add("wide");
+    if (v.cls === "opt") verdict.classList.add("opt");
+    if (v.e < 0.22 && v.cls === "opt") {
+      verdictWord.textContent = "an ambit, held — and nothing inside it yet";
+      verdict.classList.add("mean");
+    }
+    // a bright release on arriving at the optimal band
+    if (v.cls === "opt") flash(0.10);
+    // leave a ghost of every judgement worth keeping
+    S.ghosts.push({ r: S.reach, e: S.e, age: 0, opt: v.cls === "opt" });
+    if (S.ghosts.length > 6) S.ghosts.shift();
+  }
+
+  function flash(amt) {
+    flashEl.style.transition = "none";
+    flashEl.style.opacity = String(amt);
+    requestAnimationFrame(() => {
+      flashEl.style.transition = "opacity 620ms ease-out";
+      flashEl.style.opacity = "0";
+    });
+  }
+
+  // ---------------------------------------------------------------- draw
+  function draw() {
+    // ground: a warm umber field that thickens toward the outer corners
+    ctx.fillStyle = C.void;
+    ctx.fillRect(0, 0, W, H);
+    const g = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.1,
+                                       W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
+    g.addColorStop(0, "rgba(36,26,16,0.85)");
+    g.addColorStop(0.55, "rgba(20,15,9,0.9)");
+    g.addColorStop(1, "rgba(10,7,5,1)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    drawGrain();
+    drawRings();       // the fixed measuring rings: whole, half, fifth
+    drawGhosts();
+    drawBody();
+    drawOriginMark();
+    drawPointer();
+  }
+
+  function drawGrain() {
+    for (const d of S.grain) {
+      const a = d.a * (0.6 + 0.4 * Math.sin(S.t * 0.8 + d.ph));
+      ctx.fillStyle = "rgba(232,220,196," + a.toFixed(3) + ")";
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  function drawRings() {
+    const o = activeOrigin();
+    const short = Math.min(W, H);
+    const rings = [
+      { u: S.band[0], c: "rgba(168,118,58,0.30)", dash: [] },
+      { u: S.band[1], c: "rgba(168,118,58,0.30)", dash: [] },
+      { u: 0.10, c: "rgba(232,220,196,0.07)", dash: [2, 7] }
+    ];
+    ctx.save();
+    for (const r of rings) {
+      ctx.setLineDash(r.dash);
+      ctx.strokeStyle = r.c;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, r.u * short, 0, TAU);
+      ctx.stroke();
+    }
+    // a stitch of tick marks along the optimal band's inner edge
+    ctx.setLineDash([]);
+    const rin = S.band[0] * short, rout = S.band[1] * short;
+    for (let i = 0; i < 72; i++) {
+      const a = (i / 72) * TAU;
+      const inner = i % 6 === 0;
+      const rr = inner ? rin - 8 : rin + 1;
+      ctx.strokeStyle = inner ? "rgba(240,200,132,0.42)" : "rgba(168,118,58,0.22)";
+      ctx.beginPath();
+      ctx.moveTo(o.x + Math.cos(a) * rr, o.y + Math.sin(a) * rr);
+      ctx.lineTo(o.x + Math.cos(a) * (rr + (inner ? 12 : 4)), o.y + Math.sin(a) * (rr + (inner ? 12 : 4)));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawGhosts() {
+    const o = activeOrigin();
+    const short = Math.min(W, H);
+    for (const gh of S.ghosts) {
+      gh.age += 0.016;
+      const life = clamp(1 - gh.age / 24, 0, 1);
+      if (life <= 0) continue;
+      ctx.strokeStyle = gh.opt
+        ? "rgba(240,200,132," + (0.16 * life).toFixed(3) + ")"
+        : "rgba(177,87,58," + (0.13 * life).toFixed(3) + ")";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(o.x + gh.e * 26, o.y - gh.e * 18, gh.r, 0, TAU);
+      ctx.stroke();
+    }
+    S.ghosts = S.ghosts.filter(g => g.age < 24);
+  }
+
+  // the body: a hand-drawn contour, doubled — ink core and gilt edge
+  function drawBody() {
+    if (S.reach < 6) return;
+    const o = activeOrigin();
+    const n = S.body.length;
+    ctx.save();
+
+    // soft interior wash: the inside of an ambit is lit, not empty
+    ctx.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const idx = i % n;
+      const a = (idx / n) * TAU;
+      const r = S.body[idx];
+      const x = o.x + Math.cos(a) * r;
+      const y = o.y + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    const wash = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, S.reach);
+    wash.addColorStop(0, "rgba(240,200,132,0.075)");
+    wash.addColorStop(0.72, "rgba(168,118,58,0.045)");
+    wash.addColorStop(1, "rgba(20,15,9,0.0)");
+    ctx.fillStyle = wash;
+    ctx.fill();
+
+    // the contour itself: doubled lines, slightly out of register
+    for (let pass = 0; pass < 2; pass++) {
+      const off = pass === 0 ? 0 : 1.6;
+      ctx.beginPath();
+      for (let i = 0; i <= n; i++) {
+        const idx = i % n;
+        const a = (idx / n) * TAU;
+        const r = S.body[idx] - off;
+        const x = o.x + Math.cos(a) * r + off * 0.4;
+        const y = o.y + Math.sin(a) * r + off;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = pass === 0
+        ? "rgba(232,220,196," + (0.34 + 0.36 * S.hold).toFixed(3) + ")"
+        : "rgba(168,118,58,0.22)";
+      ctx.lineWidth = pass === 0 ? 1.15 : 0.9;
+      ctx.stroke();
+    }
+
+    // hairline spokes from origin to contour: the reach made legible
+    ctx.strokeStyle = "rgba(232,220,196,0.055)";
+    ctx.lineWidth = 0.75;
+    for (let i = 0; i < n; i += 10) {
+      const a = (i / n) * TAU;
+      const r = S.body[i];
+      ctx.beginPath();
+      ctx.moveTo(o.x + Math.cos(a) * Math.min(r, 26), o.y + Math.sin(a) * Math.min(r, 26));
+      ctx.lineTo(o.x + Math.cos(a) * r, o.y + Math.sin(a) * r);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawOriginMark() {
+    const o = activeOrigin();
+    const pulse = 1 + 0.12 * Math.sin(S.t * 1.7);
+    ctx.save();
+    ctx.strokeStyle = "rgba(240,200,132,0.7)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(o.x, o.y, 5.5 * pulse, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(168,118,58,0.5)";
+    ctx.beginPath();
+    ctx.moveTo(o.x - 12, o.y); ctx.lineTo(o.x - 7, o.y);
+    ctx.moveTo(o.x + 7, o.y); ctx.lineTo(o.x + 12, o.y);
+    ctx.moveTo(o.x, o.y - 12); ctx.lineTo(o.x, o.y - 7);
+    ctx.moveTo(o.x, o.y + 7); ctx.lineTo(o.x, o.y + 12);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(240,200,132,0.85)";
+    ctx.beginPath();
+    ctx.arc(o.x, o.y, 1.7, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawPointer() {
+    // the cursor is the pen: a small ink nib that only exists while held
+    const a = S.held ? 0.9 : 0.28;
+    ctx.save();
+    ctx.strokeStyle = "rgba(232,220,196," + (0.5 * a).toFixed(3) + ")";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(S.px, S.py, S.held ? 7 : 3.4, 0, TAU);
+    ctx.stroke();
+    if (S.held) {
+      ctx.fillStyle = "rgba(240,200,132,0.9)";
+      ctx.beginPath();
+      ctx.arc(S.px, S.py, 1.6, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------- loop
+  function frame(now) {
+    if (!S.last) S.last = now;
+    let dt = (now - S.last) / 1000;
+    S.last = now;
+    if (dt > 0.1) dt = 0.1;
+    S.t += dt;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------------------------------------------------------- boot
+  function boot() {
+    resize();
+    S.ox = W / 2;
+    S.oy = H / 2;
+    S.px = W * 0.62;
+    S.py = H * 0.46;
+    // seed the contour as a small closed shape so the springs have somewhere to go
+    for (let i = 0; i < S.body.length; i++) S.body[i] = 8;
+    setTimeout(() => titlecard.classList.add("gone"), 2600);
+    setTimeout(() => say("hold · the reach is drawn, never chosen", 6500), 4200);
+    requestAnimationFrame(frame);
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
