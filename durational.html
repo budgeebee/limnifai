@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Durational — the page learns your tempo and will not let you change it</title>
+<style>
+  :root{
+    --void:#07060a;
+    --deep:#101018;
+    --slate:#1d1c2a;
+    --violet:#5b4fb0;
+    --cyan:#3ec8e0;
+    --pink:#e8428e;
+    --acid:#b6f24a;
+    --ice:#d9f6ff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:var(--void);overflow:hidden}
+  body{
+    font-family:"SF Mono",ui-monospace,"JetBrains Mono",Menlo,monospace;
+    color:var(--ice);
+    -webkit-font-smoothing:antialiased;
+    touch-action:none;
+  }
+  #stage{position:fixed;inset:0;display:block;cursor:crosshair}
+
+  .chrome{
+    position:fixed;
+    font-size:10px;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    color:rgba(217,246,255,.42);
+    pointer-events:none;
+    user-select:none;
+    line-height:1.65;
+  }
+  .chrome b{color:rgba(217,246,255,.82);font-weight:500}
+
+  #tl{top:22px;left:26px}
+  #tr{top:22px;right:26px;text-align:right}
+  #bl{bottom:22px;left:26px}
+  #br{bottom:22px;right:26px;text-align:right}
+
+  #tempo{
+    font-size:26px;
+    letter-spacing:.02em;
+    color:var(--ice);
+    font-variant-numeric:tabular-nums;
+    text-transform:none;
+    line-height:1.1;
+  }
+  #tempo small{font-size:10px;letter-spacing:.18em;color:rgba(217,246,255,.38)}
+
+  #bar-wrap{
+    margin-top:8px;
+    width:180px;height:3px;
+    background:rgba(217,246,255,.10);
+    position:relative;overflow:hidden;
+    margin-left:auto;
+  }
+  #bar{position:absolute;inset:0;width:0%;background:var(--cyan);transition:none}
+
+  #state{color:var(--acid)}
+  #state.locked{color:var(--pink)}
+
+  #phase-label{color:rgba(217,246,255,.30)}
+
+  #line{
+    position:fixed;
+    left:50%;
+    bottom:9.5%;
+    transform:translateX(-50%);
+    width:min(560px,84vw);
+    text-align:center;
+    font-family:Georgia,"Times New Roman",serif;
+    font-size:15px;
+    line-height:1.62;
+    color:rgba(217,246,255,.0);
+    transition:color 1.6s ease;
+    pointer-events:none;
+    user-select:none;
+  }
+  #line.on{color:rgba(217,246,255,.55)}
+
+  #verdict{
+    position:fixed;
+    left:50%;top:50%;
+    transform:translate(-50%,-50%);
+    font-family:Georgia,"Times New Roman",serif;
+    font-style:italic;
+    font-size:clamp(18px,3.2vw,30px);
+    color:var(--pink);
+    opacity:0;
+    transition:opacity .5s ease;
+    pointer-events:none;
+    text-align:center;
+    letter-spacing:.02em;
+    text-shadow:0 0 28px rgba(232,66,142,.55);
+  }
+  #verdict.on{opacity:1}
+
+  #veil{
+    position:fixed;inset:0;
+    background:var(--void);
+    opacity:.58;
+    pointer-events:none;
+    transition:opacity .18s linear;
+    mix-blend-mode:multiply;
+  }
+
+  #hint{
+    position:fixed;
+    left:50%;bottom:4.5%;
+    transform:translateX(-50%);
+    font-size:9.5px;
+    letter-spacing:.26em;
+    text-transform:uppercase;
+    color:rgba(217,246,255,.20);
+    pointer-events:none;
+    transition:opacity 1.2s ease;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="veil"></div>
+
+<div class="chrome" id="tl">
+  <b>DURATIONAL</b><br>
+  <span id="phase-label">free tempo</span>
+</div>
+
+<div class="chrome" id="tr">
+  <div id="tempo">— <small>bpm</small></div>
+  <div id="bar-wrap"><div id="bar"></div></div>
+  <div style="margin-top:8px">
+    <span id="state">open</span>
+  </div>
+</div>
+
+<div class="chrome" id="bl">
+  interval <b id="hud-iv">—</b> ms<br>
+  jitter <b id="hud-jit">—</b> ms<br>
+  locked for <b id="hud-lock">0.0</b> s
+</div>
+
+<div class="chrome" id="br">
+  beats <b id="hud-beats">0</b><br>
+  drift <b id="hud-drift">—</b> ms<br>
+  <span style="color:rgba(217,246,255,.24)">R reset &nbsp;·&nbsp; space measure</span>
+</div>
+
+<div id="line"></div>
+<div id="verdict"></div>
+<div id="hint">tap anywhere to keep the tempo</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const cv = document.getElementById("stage");
+  const ctx = cv.getContext("2d", { alpha: false });
+
+  const el = {
+    tempo: document.getElementById("tempo"),
+    bar: document.getElementById("bar"),
+    state: document.getElementById("state"),
+    phase: document.getElementById("phase-label"),
+    iv: document.getElementById("hud-iv"),
+    jit: document.getElementById("hud-jit"),
+    lock: document.getElementById("hud-lock"),
+    beats: document.getElementById("hud-beats"),
+    drift: document.getElementById("hud-drift"),
+    line: document.getElementById("line"),
+    verdict: document.getElementById("verdict"),
+    veil: document.getElementById("veil"),
+    hint: document.getElementById("hint"),
+  };
+
+  const PAL = {
+    void: "#07060a",
+    deep: "#101018",
+    slate: "#1d1c2a",
+    violet: "#5b4fb0",
+    cyan: "#3ec8e0",
+    pink: "#e8428e",
+    acid: "#b6f24a",
+    ice: "#d9f6ff",
+  };
+  const PAL_RGB = {};
+  for (const k in PAL) {
+    const h = PAL[k].slice(1);
+    PAL_RGB[k] = [
+      parseInt(h.slice(0, 2), 16),
+      parseInt(h.slice(2, 4), 16),
+      parseInt(h.slice(4, 6), 16),
+    ];
+  }
+  const mix = (a, b, t) => {
+    const A = PAL_RGB[a], B = PAL_RGB[b];
+    return [
+      Math.round(A[0] + (B[0] - A[0]) * t),
+      Math.round(A[1] + (B[1] - A[1]) * t),
+      Math.round(A[2] + (B[2] - A[2]) * t),
+    ];
+  };
+  const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+  let W = 0, H = 0, DPR = 1;
+  const resize = () => {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    cv.width = Math.floor(W * DPR);
+    cv.height = Math.floor(H * DPR);
+    cv.style.width = W + "px";
+    cv.style.height = H + "px";
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    buildRings();
+    paintPlate();
+  };
+  window.addEventListener("resize", resize);
+
+  // ── the plate: everything static is painted once into an offscreen buffer ──
+  const plate = document.createElement("canvas");
+  const pctx = plate.getContext("2d");
+
+  let rings = [];
+  const buildRings = () => {
+    const cx = W * 0.5, cy = H * 0.47;
+    const maxR = Math.hypot(Math.max(cx, W - cx), Math.max(cy, H - cy));
+    rings = [];
+    for (let i = 0; i < 26; i++) {
+      const t = i / 25;
+      rings.push({
+        r: maxR * Math.pow(t, 1.42) * 1.02,
+        ticks: 60 + Math.floor(t * 180),
+        jitter: 0.6 + t * 2.4,
+        alpha: 0.045 + t * 0.10,
+        seed: Math.random() * 1000,
+      });
+    }
+  };
+
+  const paintPlate = () => {
+    plate.width = Math.floor(W * DPR);
+    plate.height = Math.floor(H * DPR);
+    pctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    pctx.fillStyle = PAL.void;
+    pctx.fillRect(0, 0, W, H);
+
+    const cx = W * 0.5, cy = H * 0.47;
+
+    // soft radial breath of slate behind everything
+    const g = pctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.62);
+    g.addColorStop(0, rgba(PAL_RGB.slate, 0.85));
+    g.addColorStop(0.55, rgba(PAL_RGB.deep, 0.5));
+    g.addColorStop(1, rgba(PAL_RGB.void, 0));
+    pctx.fillStyle = g;
+    pctx.fillRect(0, 0, W, H);
+
+    // concentric tick rings — the page's notation, drawn once, never animated
+    for (const ring of rings) {
+      const c = mix("slate", "violet", Math.min(1, ring.r / (Math.max(W, H) * 0.5)));
+      pctx.strokeStyle = rgba(c, ring.alpha);
+      pctx.lineWidth = 0.8;
+      const step = (Math.PI * 2) / ring.ticks;
+      for (let i = 0; i < ring.ticks; i++) {
+        const a = i * step;
+        const wobble = Math.sin(ring.seed + i * 1.618) * ring.jitter;
+        const len = i % 5 === 0 ? 9 : 3.5;
+        const r0 = ring.r + wobble;
+        const r1 = r0 + len;
+        pctx.beginPath();
+        pctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+        pctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+        pctx.stroke();
+      }
+    }
+
+    // cardinal cross-marks at the frame edge
+    pctx.strokeStyle = rgba(PAL_RGB.ice, 0.10);
+    pctx.lineWidth = 1;
+    const m = 18;
+    [[m, m], [W - m, m], [m, H - m], [W - m, H - m]].forEach(([x, y]) => {
+      pctx.beginPath();
+      pctx.moveTo(x - 5, y); pctx.lineTo(x + 5, y);
+      pctx.moveTo(x, y - 5); pctx.lineTo(x, y + 5);
+      pctx.stroke();
+    });
+  };
+
+  // ── clock ────────────────────────────────────────────────────────────────
+  let last = performance.now();
+  let t = 0;
+
+  // ── the learned period ──────────────────────────────────────────────────
+  const S = {
+    taps: [],          // timestamps of accepted taps
+    period: 0,         // learned period in ms (0 = none yet)
+    periodV: 0,        // period velocity, for elastic overshoot
+    periodTarget: 0,
+    locked: false,
+    lockHold: 0,       // ms locked
+    beats: 0,
+    phase: 0,          // 0..1 within current beat
+    lastBeatAt: 0,
+    flash: 0,          // beat flash 0..1
+    tint: 0,           // cyan→pink 0..1
+    jitterEMA: 0,
+    drift: 0,
+    deviation: 0,      // smoothed |measured - period|
+    burst: null,       // {from, to, start} period transition
+    pulses: [],        // expanding beat rings
+    arcs: [],          // measured deviation arcs
+    lineIdx: -1,
+    lineAt: 0,
+    hintOn: true,
+  };
+
+  const CENTER = () => ({ x: W * 0.5, y: H * 0.47 });
+
+  // ── lines ────────────────────────────────────────────────────────────────
+  const LINES = [
+    "The page is asking how fast you are.",
+    "It will take your answer as an instruction, not a suggestion.",
+    "A tempo is only a promise that has been kept twice.",
+    "You are now earlier than you were. The page has noticed.",
+    "There is no free tempo, only a slow one.",
+    "It is not that you are too fast. It is that you are fast in the wrong place.",
+    "Every held beat is a small refusal to change.",
+    "The clock you were keeping was always someone else's.",
+    "Slowing down is not a return. It is a new onset.",
+    "It waits on the beat it learned from the version of you that arrived.",
+    "You are the metronome now, and you cannot remember agreeing to it.",
+    "Onset, then duration, then the part where it is too late.",
+  ];
+
+  const VERDICTS = [
+    "off the beat",
+    "early — that was a guess",
+    "late — that was a memory",
+    "the interval you were given",
+    "you are not allowed to slow down",
+    "you are not allowed to speed up",
+  ];
+
+  const sayLine = (force) => {
+    const now = performance.now();
+    if (!force && now - S.lineAt < 26000) return;
+    S.lineAt = now;
+    S.lineIdx = (S.lineIdx + 1) % LINES.length;
+    el.line.classList.remove("on");
+    setTimeout(() => {
+      el.line.textContent = LINES[S.lineIdx];
+      el.line.classList.add("on");
+    }, 240);
+  };
+
+  const flashVerdict = (text) => {
+    el.verdict.textContent = text;
+    el.verdict.classList.add("on");
+    clearTimeout(flashVerdict._t);
+    flashVerdict._t = setTimeout(() => el.verdict.classList.remove("on"), 1100);
+  };
+
+  // ── input ────────────────────────────────────────────────────────────────
+  const onTap = (x, y) => {
+    const now = performance.now();
+    if (S.hintOn) {
+      S.hintOn = false;
+      el.hint.style.opacity = "0";
+    }
+
+    // every tap leaves a mark regardless of whether it is on the beat
+    const c = CENTER();
+    S.arcs.push({
+      x, y,
+      t0: now,
+      dev: S.period ? Math.abs(now - S.lastBeatAt - S.period) : 0,
+      accepted: false,
+    });
+    if (S.arcs.length > 26) S.arcs.shift();
+
+    const T = S.taps;
+    T.push(now);
+
+    // keep a short memory — the page is a recent-tempo creature
+    const WINDOW = 9;
+    if (T.length > WINDOW) T.shift();
+
+    if (T.length < 2) {
+      el.tempo.innerHTML = "— <small>bpm</small>";
+      return;
+    }
+
+    const measured = T[T.length - 1] - T[T.length - 2];
+    if (measured < 140 || measured > 3200) {
+      T.pop();
+      return;
+    }
+
+    const ivs = [];
+    for (let i = 1; i < T.length; i++) ivs.push(T[i] - T[i - 1]);
+    ivs.sort((a, b) => a - b);
+    const median = ivs[Math.floor(ivs.length / 2)];
+
+    // jitter: mean absolute deviation from the median interval
+    let mad = 0;
+    for (const v of ivs) mad += Math.abs(v - median);
+    mad /= ivs.length;
+    S.jitterEMA = S.jitterEMA ? S.jitterEMA * 0.7 + mad * 0.3 : mad;
+
+    // deviation of THIS tap from the current promise
+    if (S.period) {
+      const expected = S.lastBeatAt + S.period;
+      S.drift = now - expected;
+      S.deviation = S.deviation * 0.62 + Math.abs(S.drift) * 0.38;
+    }
+
+    const solid = S.jitterEMA < Math.max(46, median * 0.12);
+
+    if (!S.locked) {
+      // listening — follow the player's median, slowly, so it never feels rigid
+      S.periodTarget = median;
+      if (!S.period) {
+        S.period = median;
+        S.periodV = 0;
+      }
+      if (ivs.length >= 4 && solid) {
+        S.locked = true;
+        S.lockHold = 0;
+        S.periodTarget = S.period;
+        S.tint = 0;
+        flashVerdict("a tempo, and now it is a rule");
+        sayLine(true);
+        pushPulse("lock");
+      }
+    } else {
+      // locked — the promise is the thing that stays. your taps are answered.
+      S.lockHold += 0;
+      const wasSolid = S.jitterEMA < Math.max(34, median * 0.08);
+      const devPct = S.period ? Math.abs(S.drift) / S.period : 0;
+
+      if (wasSolid && devPct < 0.09) {
+        // you kept the beat. the promise holds with you.
+        S.periodTarget = S.period;
+        S.lastAcceptedGood = now;
+      } else {
+        // you did not. the page answers by falling behind you in the opposite direction:
+        // if you are fast, it is slower; if you are slow, it is faster.
+        const local = Math.min(Math.max(median, 240), 3000);
+        const elastic = S.period * 0.72 + local * 0.28;
+        // inverse: resist the change, then accommodate a fraction of it
+        S.periodTarget = S.period + (elastic - S.period) * 0.34;
+        S.tint = Math.min(1, S.tint + 0.16);
+        pushPulse("miss");
+        if (devPct > 0.2 && now - (S.lastNag || 0) > 5000) {
+          S.lastNag = now;
+          flashVerdict(S.drift > 0 ? VERDICTS[4] : VERDICTS[5]);
+        }
+      }
+      S.lockHold += 0;
+    }
+
+    S.lastBeatAt = now;
+    el.tempo.innerHTML =
+      Math.round(60000 / Math.max(1, S.period)) + " <small>bpm</small>";
+  };
+
+  const pushPulse = (kind) => {
+    S.pulses.push({ t0: performance.now(), kind });
+    if (S.pulses.length > 8) S.pulses.shift();
+  };
+
+  cv.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    onTap(e.clientX, e.clientY);
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space") {
+      e.preventDefault();
+      const c = CENTER();
+      onTap(c.x + (Math.random() - 0.5) * 8, c.y + (Math.random() - 0.5) * 8);
+    }
+    if (e.key === "r" || e.key === "R") {
+      S.taps.length = 0;
+      S.period = 0;
+      S.periodTarget = 0;
+      S.periodV = 0;
+      S.locked = false;
+      S.lockHold = 0;
+      S.beats = 0;
+      S.tint = 0;
+      S.jitterEMA = 0;
+      S.drift = 0;
+      S.deviation = 0;
+      S.pulses.length = 0;
+      S.arcs.length = 0;
+      el.tempo.innerHTML = "— <small>bpm</small>";
+      el.state.textContent = "open";
+      el.state.classList.remove("locked");
+      el.phase.textContent = "free tempo";
+      el.line.classList.remove("on");
+      el.verdict.classList.remove("on");
+      S.hintOn = true;
+      el.hint.style.opacity = "1";
+    }
+  });
+
+  // ── the beat itself ──────────────────────────────────────────────────────
+  const beat = () => {
+    S.beats++;
+    S.flash = 1;
+    pushPulse("beat");
+    if (Math.random() < 0.16) sayLine(false);
+  };
+
+  // ── render ───────────────────────────────────────────────────────────────
+  const drawHand = (now) => {
+    // the pointer's own recent history as a slowing comet — gesture-response residue
+    if (!drawHand.pts) drawHand.pts = [];
+    const pts = drawHand.pts;
+    for (let i = pts.length - 1; i >= 0; i--) {
+      pts[i].age += 16;
+      if (pts[i].age > 620) pts.splice(i, 1);
+    }
+  };
+
+  let mx = -999, my = -999, mpx = -999, mpy = -999;
+  cv.addEventListener("pointermove", (e) => {
+    mpx = mx; mpy = my;
+    mx = e.clientX; my = e.clientY;
+  });
+  cv.addEventListener("pointerleave", () => { mx = my = -999; });
+
+  const draw = (now, dt) => {
+    ctx.globalCompositeOperation = "source-over";
+    ctx.drawImage(plate, 0, 0, W, H);
+
+    const c = CENTER();
+    const maxR = Math.hypot(Math.max(c.x, W - c.x), Math.max(c.y, H - c.y));
+
+    // period spring — undershoots, settles, and cannot be yanked
+    if (S.period) {
+      const k = 46, d = 9.2;
+      const a = (S.periodTarget - S.period) * k - S.periodV * d;
+      S.periodV += a * dt;
+      S.period += S.periodV * dt;
+      if (S.period < 180) S.period = 180;
+      if (S.period > 3400) S.period = 3400;
+    }
+
+    // tint decays back toward cyan when you behave
+    S.tint *= Math.pow(0.52, dt);
+
+    // beat phase advance
+    if (S.period) {
+      S.phase += (dt * 1000) / S.period;
+      while (S.phase >= 1) {
+        S.phase -= 1;
+        beat();
+      }
+    }
+
+    // veil breathes on the beat — the whole room pulses at the learned rate
+    S.flash *= Math.pow(0.16, dt);
+    el.veil.style.opacity = String(0.58 - S.flash * 0.30);
+
+    const lockT = S.period
+      ? Math.min(1, (now - S.lastBeatAt) / S.period)
+      : 0;
+    const errT = Math.min(1, S.deviation / 120);
+
+    // ── beat rings: expanding circles from the centre, one per beat ──
+    ctx.globalCompositeOperation = "lighter";
+    for (const p of S.pulses) {
+      const age = (now - p.t0) / 1000;
+      const life = p.kind === "beat" ? 1.25 : p.kind === "lock" ? 2.4 : 0.7;
+      if (age > life) continue;
+      const u = age / life;
+      const r = maxR * (0.04 + u * 0.92);
+      const a = (1 - u) * (p.kind === "beat" ? 0.30 : p.kind === "lock" ? 0.55 : 0.16);
+      const col = p.kind === "miss"
+        ? mix("pink", "deep", u)
+        : p.kind === "lock"
+          ? mix("acid", "slate", u)
+          : mix(mix("cyan", "pink", S.tint), "deep", u);
+      ctx.strokeStyle = rgba(col, a);
+      ctx.lineWidth = p.kind === "beat" ? 1.4 + (1 - u) * 2.2 : 2.4 * (1 - u) + 0.4;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // ── the pulse core: a small breathing knot at the centre ──
+    if (S.period) {
+      const br = 1 - lockT;
+      const coreR = 3.2 + br * 6.5 + S.flash * 10;
+      const grd = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, coreR * 5);
+      grd.addColorStop(0, rgba(PAL_RGB.ice, 0.16 + br * 0.30));
+      grd.addColorStop(0.4, rgba(PAL_RGB.cyan, 0.10 + br * 0.16));
+      grd.addColorStop(1, rgba(PAL_RGB.cyan, 0));
+      ctx.fillStyle = grd;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, coreR * 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = rgba(PAL_RGB.ice, 0.62 + br * 0.35);
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 1.8 + br * 2.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // ── the promise arc: how far round the beat you are ──
+    if (S.period) {
+      const rArc = Math.min(W, H) * 0.20;
+      ctx.strokeStyle = rgba(PAL_RGB.slate, 0.9);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, rArc, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = rgba(mix("cyan", "pink", S.tint), 0.72);
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, rArc, -Math.PI / 2, -Math.PI / 2 + lockT * Math.PI * 2);
+      ctx.stroke();
+
+      // the measured deviation, drawn as a wedge off the arc's head
+      if (errT > 0.02) {
+        const head = -Math.PI / 2 + lockT * Math.PI * 2;
+        const span = Math.min(Math.PI * 0.9, errT * Math.PI * 0.9);
+        const dir = S.drift > 0 ? 1 : -1;
+        ctx.strokeStyle = rgba(PAL_RGB.pink, 0.28 + errT * 0.45);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, rArc, head, head + span * dir, dir < 0);
+        ctx.stroke();
+      }
+    }
+
+    ctx.globalCompositeOperation = "source-over";
+
+    // ── tap marks: each one a small witness to a moment ──
+    for (const a of S.arcs) {
+      const age = (now - a.t0) / 1000;
+      const life = 3.4;
+      if (age > life) continue;
+      const u = age / life;
+      const rad = 6 + u * 54;
+      const col = a.dev > 90 ? "pink" : "cyan";
+      ctx.strokeStyle = rgba(PAL_RGB[col], (1 - u) * 0.42);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = rgba(PAL_RGB[col], (1 - u) * 0.55);
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // ── the pointer's tail: short, only when moving ──
+    if (mx > -900) {
+      const d = Math.hypot(mx - mpx, my - mpy);
+      if (d > 1.2) {
+        const a = Math.min(0.34, d / 120);
+        ctx.strokeStyle = rgba(PAL_RGB.ice, a * 0.5);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(mpx, mpy);
+        ctx.lineTo(mx, my);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = rgba(mix("cyan", "pink", S.tint), 0.22);
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(mx, my, 14, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // ── HUD ──
+    if (S.period) {
+      const bpm = 60000 / S.period;
+      el.tempo.innerHTML = Math.round(bpm) + " <small>bpm</small>";
+      el.bar.style.width = (lockT * 100).toFixed(1) + "%";
+      el.bar.style.background = S.tint > 0.4 ? PAL.pink : PAL.cyan;
+    }
+    el.state.textContent = S.locked ? "locked" : "listening";
+    el.state.classList.toggle("locked", S.locked);
+    el.phase.textContent = S.locked ? "held tempo" : "free tempo";
+    el.iv.textContent = S.period ? Math.round(S.period) : "—";
+    el.jit.textContent = S.jitterEMA ? Math.round(S.jitterEMA) : "—";
+    el.lock.textContent = S.locked ? (S.lockHold / 1000).toFixed(1) : "0.0";
+    el.beats.textContent = S.beats;
+    el.drift.textContent = S.period ? (S.drift >= 0 ? "+" : "") + Math.round(S.drift) : "—";
+
+    if (S.locked) S.lockHold += dt * 1000;
+  };
+
+  const loop = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    t += dt;
+    draw(now, dt);
+    requestAnimationFrame(loop);
+  };
+
+  resize();
+  sayLine(true);
+  requestAnimationFrame((n) => { last = n; loop(n); });
+})();
+</script>
+</body>
+</html>
