@@ -446,5 +446,9 @@
   {
     "file": "durational.html",
     "title": "Durational"
+  },
+  {
+    "file": "bleed.html",
+    "title": "Bleed"
   }
 ]

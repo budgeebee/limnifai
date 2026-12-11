@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bleed</title>
+<style>
+  :root{
+    --void:#050a08; --deep:#08130f; --pine:#0e1f18; --moss:#20362a;
+    --sage:#7f9a86; --fog:#b9c9bd; --bone:#eef2ea;
+    --patina:#62b59e; --clay:#c98a5e;
+  }
+  html,body{margin:0;height:100%;background:var(--void);overflow:hidden;}
+  body{font-family:"Iowan Old Style",Georgia,"Times New Roman",serif;color:var(--sage);}
+  canvas{position:fixed;inset:0;display:block;width:100%;height:100%;}
+  #plate{position:fixed;inset:0;pointer-events:none;}
+  .type{
+    position:fixed;inset:0;pointer-events:none;display:flex;
+    align-items:flex-end;justify-content:center;
+    padding-bottom:8vh;box-sizing:border-box;z-index:3;
+  }
+  #lines{
+    max-width:min(48ch,86vw);text-align:center;
+    font-size:clamp(15px,1.55vw,23px);line-height:1.62;
+    letter-spacing:.012em;color:var(--fog);
+    text-shadow:0 0 22px rgba(98,181,158,.22),0 0 2px rgba(5,10,8,.9);
+    transition:opacity 1.6s ease;opacity:0;
+  }
+  #lines .mark{display:block;margin-top:.7em;font-size:.66em;
+    letter-spacing:.24em;text-transform:uppercase;color:var(--patina);opacity:.78;}
+  .hud{
+    position:fixed;z-index:4;pointer-events:none;
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;
+    font-size:11px;line-height:1.85;letter-spacing:.13em;
+    text-transform:uppercase;color:var(--sage);opacity:.72;
+  }
+  #tl{top:22px;left:26px;}
+  #tr{top:22px;right:26px;text-align:right;}
+  #bl{bottom:22px;left:26px;}
+  #br{bottom:22px;right:26px;text-align:right;}
+  .hud b{color:var(--fog);font-weight:400;}
+  .hud i{color:var(--patina);font-style:normal;}
+  #title{
+    position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
+    font-size:clamp(22px,3.4vw,44px);letter-spacing:.42em;
+    text-transform:lowercase;color:var(--bone);opacity:.9;z-index:2;
+    pointer-events:none;transition:opacity 2.4s ease,letter-spacing 2.4s ease;
+    text-shadow:0 0 34px rgba(98,181,158,.30);
+  }
+  #title.gone{opacity:0;letter-spacing:.6em;}
+  .vignette{
+    position:fixed;inset:0;pointer-events:none;z-index:1;
+    background:radial-gradient(ellipse at 50% 54%,rgba(5,10,8,0) 30%,rgba(5,10,8,.55) 78%,rgba(3,6,5,.92) 100%);
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<canvas id="plate"></canvas>
+<div class="vignette"></div>
+<div id="title">bleed</div>
+<div class="type"><div id="lines"></div></div>
+<div class="hud" id="tl">
+  <div>sheet <b id="sheet">—</b></div>
+  <div>press <b id="press">0.000</b></div>
+</div>
+<div class="hud" id="tr">
+  <div>pickup <b id="pickup">0.00</b></div>
+  <div>facing <b id="facing">A</b></div>
+</div>
+<div class="hud" id="bl">
+  <div>linen / ink</div>
+  <div><span id="state">dry</span></div>
+</div>
+<div class="hud" id="br">
+  <div>lines <b id="nlines">0</b></div>
+  <div>reversed <b id="nrev">0</b></div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const cv = document.getElementById('cv');
+  const g  = cv.getContext('2d', {alpha:false});
+  const plate = document.getElementById('plate');
+  const pctx = plate.getContext('2d');
+
+  const TAU = Math.PI * 2;
+  const clamp = (v,a,b) => v < a ? a : (v > b ? b : v);
+  const lerp  = (a,b,t) => a + (b - a) * t;
+  const smooth = t => t*t*(3-2*t);
+
+  let W = 0, H = 0, DPR = 1;
+
+  /* ---------------------------------------------------------------
+     seeded noise — used to bake the sheet, never at runtime
+  ---------------------------------------------------------------- */
+  let seed = 20261210;
+  function rnd(){ seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; }
+  function seedWith(n){ seed = (n * 2654435761) % 4294967296; }
+
+  const ash = [
+    [5,10,8], [8,19,15], [14,31,24], [32,54,42],
+    [127,154,134], [185,201,189], [238,242,234]
+  ];
+
+  /* The sheet: twelve dry-brush strokes baked once into an offscreen
+     plate. Each stroke is a set of hairlines with a per-line random
+     ink load, so the fibre of the paper is fixed reading, not motion. */
+  const STROKES = 12;
+  const strokeDefs = [];
+
+  function bakeSheet(){
+    // draw in device pixels once; never redrawn after this
+    plate.width  = Math.floor(W * DPR);
+    plate.height = Math.floor(H * DPR);
+    plate.style.width = W + 'px';
+    plate.style.height = H + 'px';
+    const c = plate.getContext('2d');
+    c.setTransform(DPR,0,0,DPR,0,0);
+    c.clearRect(0,0,W,H);
+    c.globalCompositeOperation = 'source-over';
+
+    seedWith(7);
+    strokeDefs.length = 0;
+
+    for (let s = 0; s < STROKES; s++){
+      const baseY = (s + 0.5) / STROKES * H + (rnd()-0.5) * (H/STROKES) * 0.35;
+      const amp   = 3 + rnd() * 9;
+      const k1    = 0.0022 + rnd() * 0.004;
+      const k2    = 0.0061 + rnd() * 0.011;
+      const ph    = rnd() * TAU;
+      const ph2   = rnd() * TAU;
+      const nLines = 5 + Math.floor(rnd() * 5);
+      const load  = 0.30 + rnd() * 0.5;
+      const tone  = ash[2 + Math.floor(rnd()*2)];
+
+      strokeDefs.push({baseY, amp, k1, k2, ph, ph2});
+
+      for (let l = 0; l < nLines; l++){
+        const off  = (l - (nLines-1)/2) * (0.85 + rnd()*0.9);
+        const la   = load * (0.35 + rnd()*0.65);
+        c.beginPath();
+        for (let x = -6; x <= W + 6; x += 9){
+          const y = baseY + off
+                  + Math.sin(x*k1 + ph) * amp
+                  + Math.sin(x*k2 + ph2 + l*0.4) * amp * 0.34
+                  + (rnd()-0.5) * 1.1;
+          x <= -6 ? c.moveTo(x,y) : c.lineTo(x,y);
+        }
+        c.strokeStyle = `rgba(${tone[0]},${tone[1]},${tone[2]},${la})`;
+        c.lineWidth = 0.6 + rnd() * 0.85;
+        c.stroke();
+      }
+
+      // dry-brush break: erase little runs out of the freshly drawn band
+      c.globalCompositeOperation = 'destination-out';
+      const breaks = 3 + Math.floor(rnd()*5);
+      for (let b = 0; b < breaks; b++){
+        const bx = rnd() * W, bw = 14 + rnd()*90;
+        c.beginPath();
+        c.rect(bx, baseY - amp*2.4, bw, amp*4.8);
+        c.fillStyle = `rgba(0,0,0,${0.25 + rnd()*0.5})`;
+        c.fill();
+      }
+      c.globalCompositeOperation = 'source-over';
+    }
+  }
+
+  /* where a stroke sits at a given x — the boundary, as a function */
+  const strokeY = (s, x) =>
+    s.baseY + Math.sin(x*s.k1 + s.ph) * s.amp + Math.sin(x*s.k2 + s.ph2) * s.amp * 0.34;
+
+  /* ---------------------------------------------------------------
+     state
+  ---------------------------------------------------------------- */
+  const S = {
+    press: 0,          // 0..1, hold pressure (slow attack, real release)
+    t: 0,
+    px: 0, py: 0, lx: 0, ly: 0,
+    held: false,
+    wetStroke: -1,     // stroke currently being lifted
+    pickup: 0,         // how much ink the hand has carried off this sheet
+    crosses: 0,        // count of times the boundary has been reversed
+    readLines: 0,      // prose advance
+    facing: 'A',
+    lastLine: 0,
+    idle: 0,
+    marks: []          // permanent impression left on the paper
+  };
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    cv.width  = Math.floor(W * DPR);
+    cv.height = Math.floor(H * DPR);
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    g.setTransform(DPR,0,0,DPR,0,0);
+    S.px = S.lx = W * 0.5;
+    S.py = S.ly = H * 0.5;
+    bakeSheet();
+    S.marks.length = 0;
+  }
+
+  /* ---------------------------------------------------------------
+     input
+  ---------------------------------------------------------------- */
+  function pos(e){
+    const t = e.touches ? e.touches[0] : e;
+    return {x: t.clientX, y: t.clientY};
+  }
+  function onMove(e){
+    const p = pos(e);
+    S.lx = p.x; S.ly = p.y;
+    S.idle = 0;
+  }
+  window.addEventListener('pointermove', onMove, {passive:true});
+
+  function nearestStroke(y){
+    let best = 0, bd = 1e9;
+    for (let i = 0; i < strokeDefs.length; i++){
+      const d = Math.abs(strokeY(strokeDefs[i], S.lx) - y);
+      if (d < bd){ bd = d; best = i; }
+    }
+    return bd < Math.max(70, H / STROKES * 1.6) ? best : -1;
+  }
+
+  function onDown(e){
+    const p = pos(e);
+    S.lx = p.x; S.ly = p.y;
+    const near = nearestStroke(p.y);
+    if (near >= 0){
+      S.held = true;
+      S.wetStroke = near;
+    } else {
+      S.held = true;
+      S.wetStroke = -1;
+    }
+    S.idle = 0;
+  }
+  function onUp(){ S.held = false; }
+
+  window.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  window.addEventListener('touchstart', e => { onDown(e); e.preventDefault(); }, {passive:false});
+  window.addEventListener('touchend', onUp);
+
+  window.addEventListener('keydown', e => {
+    if (e.key === 'r' || e.key === 'R'){
+      S.marks.length = 0; S.pickup = 0; S.crosses = 0; S.press = 0;
+      resize();
+    }
+    if (e.key === ' '){
+      e.preventDefault();
+      advanceLine(true);
+    }
+  });
+
+  /* ---------------------------------------------------------------
+     the prose — says what the sheet is, never what to do
+  ---------------------------------------------------------------- */
+  const LINES = [
+    ["The paper was already bleeding when I got here.", "facing A"],
+    ["Everything on this side softened. Nothing dried.", "one sheet, two temperatures"],
+    ["A brush is a hand that agrees to be ruined slowly.", "pickup 0.00"],
+    ["You are not painting. You are deciding which edge holds.", "linen, laid"],
+    ["Where the ink runs, the line has stopped arguing.", "reversed 0"],
+    ["The dry part reads. The wet part listens.", "facing B"],
+    ["Nothing is removed when you lift. Only some of it goes with you.", "carried off"],
+    ["An edge is a place where direction runs out of itself.", "vellum"],
+    ["The moment a mark becomes a stain is a decision nobody made.", "hairline"],
+    ["Some boundaries are not drawn. They are absorbed.", "press"],
+    ["The reason it bleeds is that it was taught to stop somewhere.", "dry, then not"],
+    ["Lift your hand and the paper keeps the difference.", "still wet"]
+  ];
+  const linesEl = document.getElementById('lines');
+  function advanceLine(forced){
+    const [a, b] = LINES[S.readLines % LINES.length];
+    linesEl.innerHTML = a + '<span class="mark">' + b + '</span>';
+    linesEl.style.opacity = '0.94';
+    S.readLines++;
+    S.lastLine = S.t;
+    if (forced) setTimeout(() => { linesEl.style.opacity = '0.0'; }, 4200);
+  }
+  advanceLine(false);
+  setTimeout(()=>{ document.getElementById('title').classList.add('gone'); }, 2600);
+
+  /* ---------------------------------------------------------------
+     wet field: the ink already in the paper's fibre.
+     A coarse grid of dampness that the hand presses outward.
+     48 x 32 cells — the whole liquid simulation.
+  ---------------------------------------------------------------- */
+  const GW = 48, GH = 30;
+  let wet = new Float32Array(GW * GH);
+  let wetNext = new Float32Array(GW * GH);
+
+  function gridY(j){ return (j + 0.5) / GH * H; }
+
+  function seedWet(){
+    seedWith(31);
+    // the boundary is damp along its length, dry a few centimetres out
+    for (let j = 0; j < GH; j++){
+      for (let i = 0; i < GW; i++){
+        const x = (i + 0.5) / GW * W;
+        const y = gridY(j);
+        let d = 1e9;
+        for (const s of strokeDefs){
+          const dd = Math.abs(strokeY(s, x) - y);
+          if (dd < d) d = dd;
+        }
+        const band = Math.max(26, H/STROKES*0.9);
+        wet[j*GW+i] = Math.exp(-(d*d)/(2*band*band)) * (0.35 + rnd()*0.4);
+      }
+    }
+  }
+
+  function wetAt(x, y){
+    const fi = clamp(x / W, 0, 0.9999) * GW;
+    const fj = clamp(y / H, 0, 0.9999) * GH;
+    const i = Math.floor(fi), j = Math.floor(fj);
+    const fx = fi - i, fy = fj - j;
+    const i1 = Math.min(i+1, GW-1), j1 = Math.min(j+1, GH-1);
+    const a = wet[j*GW+i], b = wet[j*GW+i1], c = wet[j1*GW+i], d = wet[j1*GW+i1];
+    return lerp(lerp(a,b,fx), lerp(c,d,fx), fy);
+  }
+
+  /* ---------------------------------------------------------------
+     the reversal operator: how much the boundary has turned to liquid.
+     One number, read from the wet field at the hand, raised by press.
+  ---------------------------------------------------------------- */
+  let reversal = 0;
+
+  function stepWet(dt){
+    // diffusion + the hand as a source when held near a stroke
+    const src = S.held && S.wetStroke >= 0 ? (0.55 + S.press * 1.35) : 0;
+    const si = clamp(S.lx / W, 0, 0.9999) * GW;
+    const sj = clamp(S.ly / H, 0, 0.9999) * GH;
+    const rad = 2.6 + S.press * 3.6;
+
+    for (let j = 0; j < GH; j++){
+      for (let i = 0; i < GW; i++){
+        const k = j*GW + i;
+        const l = wet[k];
+        const li = wet[j*GW + Math.max(0,i-1)];
+        const ri = wet[j*GW + Math.min(GW-1,i+1)];
+        const up = wet[Math.max(0,j-1)*GW + i];
+        const dn = wet[Math.min(GH-1,j+1)*GW + i];
+        const lap = (li + ri + up + dn - 4*l) * 0.34;
+        let v = l + lap * dt * 2.2 - l * dt * 0.20;
+
+        if (src > 0){
+          const dx = (i + 0.5) - si, dy = (j + 0.5) - sj;
+          const dd = Math.sqrt(dx*dx + dy*dy);
+          if (dd < rad) v += src * dt * (1 - dd/rad) * (1 - v) * 2.4;
+        }
+        wetNext[k] = clamp(v, 0, 1.6);
+      }
+    }
+    const tmp = wet; wet = wetNext; wetNext = tmp;
+  }
+
+  /* ---------------------------------------------------------------
+     render
+  ---------------------------------------------------------------- */
+  function render(){
+    g.fillStyle = '#050a08';
+    g.fillRect(0,0,W,H);
+
+    // 1. dampness as a quiet bed of tone bands — read from the grid
+    const bw = W / GW, bh = H / GH;
+    for (let j = 0; j < GH; j++){
+      for (let i = 0; i < GW; i++){
+        const w = wet[j*GW+i];
+        if (w < 0.05) continue;
+        const t = clamp(w, 0, 1);
+        const c = ash[
+          t < 0.34 ? 2 : (t < 0.62 ? 3 : 4)
+        ];
+        g.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${0.20 * t * t + 0.05})`;
+        g.fillRect(i*bw - 0.5, j*bh - 0.5, bw + 1, bh + 1);
+      }
+    }
+
+    // 2. the sheet itself, composited above the damp bed
+    g.globalAlpha = 1;
+    g.drawImage(plate, 0, 0, W, H);
+
+    // 3. the finger: a short ribbon of carried pigment at the hand
+    if (S.press > 0.02 || S.pickup > 0.02){
+      const r = 6 + S.press * 26;
+      const grd = g.createRadialGradient(S.px, S.py, 0, S.px, S.py, r * 3.2);
+      const a = clamp(S.press * 0.5 + S.pickup * 0.4, 0, 0.7);
+      grd.addColorStop(0, `rgba(238,242,234,${0.05 * a})`);
+      grd.addColorStop(0.35, `rgba(98,181,158,${0.16 * a})`);
+      grd.addColorStop(1, 'rgba(98,181,158,0)');
+      g.fillStyle = grd;
+      g.beginPath();
+      g.arc(S.px, S.py, r * 3.2, 0, TAU);
+      g.fill();
+    }
+
+    // 4. permanent impressions — where the boundary has already given
+    for (const m of S.marks){
+      const age = S.t - m.t0;
+      const fade = clamp(1 - age / 26, 0, 1);
+      if (fade <= 0) continue;
+      g.save();
+      g.translate(m.x, m.y);
+      g.rotate(m.rot);
+      g.strokeStyle = `rgba(${m.tone},${0.20 * fade})`;
+      g.lineWidth = 0.7;
+      for (let q = 0; q < m.rings; q++){
+        g.beginPath();
+        g.ellipse(0, 0, m.rx * (1 + q*0.42), m.ry * (1 + q*0.18), 0, 0, TAU);
+        g.stroke();
+      }
+      g.restore();
+    }
+
+    // 5. hairline cursor: a short perpendicular tick, nothing more
+    g.strokeStyle = 'rgba(185,201,189,0.20)';
+    g.lineWidth = 0.8;
+    g.beginPath();
+    g.moveTo(S.px - 9, S.py); g.lineTo(S.px + 9, S.py);
+    g.stroke();
+  }
+
+  /* ---------------------------------------------------------------
+     loop
+  ---------------------------------------------------------------- */
+  let last = performance.now();
+
+  function frame(now){
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    S.t += dt;
+    S.idle += dt;
+
+    // hand lag — the pointer is a brush, not a cursor
+    const lag = 1 - Math.pow(0.0016, dt);
+    S.px += (S.lx - S.px) * lag;
+    S.py += (S.ly - S.py) * lag;
+
+    // press attack is slower than release: a brush takes ink, a hand drops it
+    if (S.held){
+      S.press += (1 - S.press) * Math.min(1, dt * 1.55);
+    } else {
+      S.press += (0 - S.press) * Math.min(1, dt * 2.6);
+    }
+
+    stepWet(dt);
+
+    // read the reversal at the hand — this is the whole measurement
+    const local = wetAt(S.px, S.py);
+    reversal = clamp(local * 0.62 + S.press * 0.55, 0, 1.6);
+
+    // carry: lifting off a wet stroke takes pigment *away* with you
+    if (S.held && S.wetStroke >= 0 && S.idle < 0.6){
+      S.pickup = Math.min(3.4, S.pickup + dt * (0.12 + reversal * 0.32));
+      // the lifted sheet loses what the hand took
+      const k = Math.floor(clamp(S.ly/H,0,0.999)*GH)*GW + Math.floor(clamp(S.lx/W,0,0.999)*GW);
+      wet[k] = Math.max(0, wet[k] - dt * 0.18);
+    } else {
+      S.pickup = Math.max(0, S.pickup - dt * 0.19);
+    }
+
+    // a reversal is logged when pressure is released while soaked
+    if (!S.held && S.press < 0.16 && S.wetStroke >= 0 && reversal > 0.55){
+      const s = strokeDefs[S.wetStroke];
+      S.marks.push({
+        x: S.px, y: S.py,
+        rot: Math.atan2(1, 0) + (S.wetStroke % 2 ? 0.05 : -0.05),
+        rx: 26 + Math.random()*30, ry: 5 + Math.random()*7,
+        rings: 3, tone: S.crosses % 4 === 3 ? '201,138,94' : '98,181,158',
+        t0: S.t
+      });
+      S.crosses++;
+      S.pickup = Math.min(3.4, S.pickup + 0.35);
+      S.wetStroke = -1;
+    }
+
+    // prose
+    if (S.t - S.lastLine > 12.5 && linesEl.style.opacity !== '0.94'){
+      advanceLine(false);
+    }
+    if (S.t - S.lastLine > 17.5) linesEl.style.opacity = '0.0';
+
+    // facing is decided by which side of the nearest stroke you hold
+    if (S.wetStroke >= 0){
+      const s = strokeDefs[S.wetStroke];
+      S.facing = S.py < strokeY(s, S.px) ? 'A' : 'B';
+    }
+
+    render();
+
+    // HUD
+    document.getElementById('press').textContent  = S.press.toFixed(3);
+    document.getElementById('pickup').textContent = S.pickup.toFixed(2);
+    document.getElementById('facing').textContent = S.facing;
+    document.getElementById('nlines').textContent = String(S.readLines);
+    document.getElementById('nrev').textContent   = String(S.crosses);
+    document.getElementById('sheet').textContent  =
+      reversal > 1.0 ? 'bleeding' : (reversal > 0.5 ? 'taking ink' : 'dry');
+    document.getElementById('state').textContent  =
+      S.held && S.wetStroke >= 0 ? 'wet, held' :
+      S.held ? 'pressing dry' :
+      S.pickup > 0.4 ? 'carrying' : 'dry';
+
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener('resize', () => { resize(); seedWet(); });
+  resize();
+  seedWet();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
