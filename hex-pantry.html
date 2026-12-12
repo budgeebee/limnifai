@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hex Pantry</title>
+<style>
+  :root{
+    --void:#02030a; --deep:#050b1f; --indigo:#0b1638; --sapphire:#10255c;
+    --steel:#1d4a8a; --pale:#3f7fc4; --ice:#9cc6e6;
+    --pink:#e8428e; --cyan:#3ee0d8; --acid:#b6f24a;
+  }
+  html,body{margin:0;height:100%;background:var(--void);overflow:hidden;cursor:none;}
+  #stage{position:fixed;inset:0;}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;}
+  #hud{position:fixed;font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+       color:var(--ice);letter-spacing:.10em;text-transform:uppercase;
+       mix-blend-mode:screen;user-select:none;pointer-events:none;opacity:.9;}
+  .corner{position:fixed;font:10px/1.6 ui-monospace,Menlo,monospace;color:var(--ice);
+       letter-spacing:.14em;text-transform:uppercase;opacity:.55;user-select:none;pointer-events:none;}
+  #tl{top:18px;left:20px;} #tr{top:18px;right:20px;text-align:right;}
+  #bl{bottom:18px;left:20px;} #br{bottom:18px;right:20px;text-align:right;}
+  #title{position:fixed;left:20px;top:52px;font:200 13px/1.4 ui-monospace,Menlo,monospace;
+       letter-spacing:.5em;color:var(--ice);opacity:.75;text-transform:lowercase;
+       transition:letter-spacing 2.2s ease,opacity 2.2s ease;user-select:none;pointer-events:none;}
+  #title.burn{letter-spacing:.14em;opacity:.34;}
+  #prose{position:fixed;left:50%;bottom:16%;transform:translateX(-50%);
+       width:min(640px,74vw);text-align:center;font:300 13px/1.9 Georgia,"Times New Roman",serif;
+       color:var(--ice);opacity:0;transition:opacity 1.5s ease;
+       mix-blend-mode:screen;pointer-events:none;user-select:none;}
+  #prose.on{opacity:.82;}
+  #prose .sp{display:block;margin-top:.7em;font:10px/1 ui-monospace,Menlo,monospace;
+       letter-spacing:.3em;color:var(--cyan);opacity:.7;text-transform:uppercase;}
+  #verdict{position:fixed;right:24px;bottom:64px;width:236px;text-align:right;
+       font:11px/1.7 ui-monospace,Menlo,monospace;color:var(--ice);opacity:0;
+       transition:opacity .9s ease;letter-spacing:.05em;pointer-events:none;}
+  #verdict.on{opacity:.95;}
+  #verdict b{color:var(--acid);font-weight:400;letter-spacing:.14em;}
+  #verdict .pink{color:var(--pink);}
+  .bar{display:inline-block;width:70px;height:3px;background:rgba(63,127,196,.28);
+       vertical-align:middle;margin-left:8px;position:relative;}
+  .bar i{position:absolute;inset:0;width:0%;background:var(--cyan);display:block;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <canvas id="f"></canvas>
+</div>
+
+<div id="title">hex pantry</div>
+
+<div id="tl" class="corner">store, ground floor<br><span id="clock">hallway · 00:00</span></div>
+<div id="tr" class="corner">cells <span id="wall">—</span><br><span id="unreach">none unreachable</span></div>
+<div id="bl" class="corner">units in reach: <span id="reach">0</span>/<span id="total">0</span><br>keys: hold to lean · r new pantry · h hint</div>
+<div id="br" class="corner">stride <span id="stride">0.00</span><br>crossover <span id="cross">0</span></div>
+
+<div id="prose"></div>
+<div id="verdict"></div>
+
+<script>
+(() => {
+'use strict';
+
+// ─────────────────────────────────────────────────────────────
+// HEX PANTRY
+// A cupboard seen from the doorway. The threshold is the only
+// place every shelf is visible — and exactly where you cannot
+// reach. You are already inside it.
+// ─────────────────────────────────────────────────────────────
+
+const c   = document.getElementById('c');
+const fx  = document.getElementById('f');
+const ctx = c.getContext('2d');
+const fctx = fx.getContext('2d');
+
+const P = {
+  void:'#02030a', deep:'#050b1f', indigo:'#0b1638', sapphire:'#10255c',
+  steel:'#1d4a8a', pale:'#3f7fc4', ice:'#9cc6e6',
+  pink:'#e8428e', cyan:'#3ee0d8', acid:'#b6f24a'
+};
+
+const DIRS_EVEN = [[+1,0],[0,-1],[-1,-1],[-1,0],[-1,+1],[0,+1]];
+const DIRS_ODD  = [[+1,0],[+1,-1],[0,-1],[-1,0],[0,+1],[+1,+1]];
+
+const SYMBOLS = ['flour','salt','hops','tin','ash','lamp','wax','seed','tar','yeast',
+                 'gravel','string','tallow','saffron','water','brine','grain','rope',
+                 'soot','wheat','bone','clay','moss','lard','rye','cork','dill','fig'];
+
+let W = 0, H = 0, DPR = 1;
+const SQ3 = Math.sqrt(3);
+let SIZE = 18;
+
+function rng(seed){
+  let s = seed >>> 0 || 1;
+  return () => {
+    s ^= s << 13; s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5;  s >>>= 0;
+    return (s >>> 0) / 4294967296;
+  };
+}
+
+// ── model ──────────────────────────────────────────────────
+let NODES = [];
+let EDGES = [];
+let INDEX = new Map();
+let DOOR = null;
+let COLS = 0, ROWS = 0;
+let originX = 0, originY = 0;
+let hexW = 0, hexH = 0;
+
+function keyOf(n){ return n.col + ',' + n.row; }
+
+function buildPantry(){
+  const rand = rng((Date.now() ^ (Math.random() * 1e9)) >>> 0);
+
+  SIZE = Math.max(13, Math.min(26, Math.min(W, H) / 33));
+  hexW = SQ3 * SIZE;
+  hexH = SIZE * 1.5;
+
+  COLS = Math.ceil(W / hexW) + 3;
+  ROWS = Math.ceil(H / hexH) + 3;
+
+  originX = (W - hexW * COLS) / 2;
+  originY = (H - hexH * (ROWS - 1)) / 2 - SIZE * 0.4;
+
+  const at = (col, row) => ({
+    x: originX + hexW * (col + 0.5 * (row & 1)) + hexW / 2,
+    y: originY + hexH * row
+  });
+
+  const doorCol = Math.floor(COLS / 2);
+  const doorRow = Math.floor(ROWS / 2);
+  const doorQ = doorCol - ((doorRow - (doorRow & 1)) >> 1);
+
+  // three shelves. the door opens onto the middle one.
+  const shelfOf = row => Math.max(0, Math.min(2, Math.floor(row / (ROWS / 3))));
+  const doorShelf = shelfOf(doorRow);
+
+  NODES = []; EDGES = []; INDEX = new Map();
+
+  for (let row = 0; row < ROWS; row++){
+    for (let col = 0; col < COLS; col++){
+      const isDoor = (col === doorCol && row === doorRow);
+      const p = at(col, row);
+      const q = col - ((row - (row & 1)) >> 1);
+      const dq = q - doorQ, dr = row - doorRow;
+      const cube = (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
+
+      const n = {
+        col, row, x: p.x, y: p.y, q, r: row, d: cube,
+        motes: [],
+        kind: isDoor ? 'door' : 'cell',
+        shelf: shelfOf(row),
+        shelfGap: Math.abs(shelfOf(row) - doorShelf),
+        reachable: false,
+        ink: rand(),
+        grain: rand() * 6.283,
+        label: Math.floor(rand() * SYMBOLS.length),
+        vis: 0, px: p.x, py: p.y, sq: 1
+      };
+      NODES.push(n);
+      INDEX.set(keyOf(n), n);
+      if (isDoor) DOOR = n;
+    }
+  }
+
+  // edges between lattice neighbours
+  for (const n of NODES){
+    const dirs = (n.row & 1) ? DIRS_ODD : DIRS_EVEN;
+    for (const [dc, dr] of dirs){
+      const m = INDEX.get((n.col + dc) + ',' + (n.row + dr));
+      if (!m) continue;
+      if (n.col > m.col || (n.col === m.col && n.row > m.row)) continue;
+      const face = (n.shelfGap === 0 && m.shelfGap === 0);
+      EDGES.push({
+        a: n, b: m,
+        face,
+        girth: face ? 0.5 + rand() * 0.5 : 0.16 + rand() * 0.42
+      });
+      const packs = Math.round(1 + rand() * (face ? 7 : 3));
+      for (let i = 0; i < packs; i++){
+        n.motes.push({
+          side: 0, t: rand(), off: (rand() - 0.5) * (face ? 3.4 : 1.2),
+          ph: rand() * 6.283, sp: 0.10 + rand() * 0.25
+        });
+      }
+    }
+  }
+
+  document.getElementById('total').textContent = (NODES.length - 1).toLocaleString();
+  document.getElementById('wall').textContent  = (NODES.length - 1).toLocaleString();
+  lastBucket = -1;
+}
+
+// add motes array after build — simplest: patch prototype lazily
+// motes live on the node's {col,row} key so a rebuild keeps them
+const MOTES = new Map();
+function ensureMotes(){
+  let added = 0;
+  for (const n of NODES){
+    if (!Array.isArray(n.motes)){ n.motes = []; added++; }
+  }
+  return added;
+}
+
+// ── reach ──────────────────────────────────────────────────
+// distance is tiles crossed; stepping to another shelf costs two
+// because you must go round the counter to touch it. the budget is
+// the number of *tiles* your arm crosses, never a magic radius.
+let lastBucket = -1;
+let reachN = 0;
+
+function recompute(stride){
+  const bucket = Math.round(stride * 16);
+  if (bucket === lastBucket) return;
+  lastBucket = bucket;
+
+  const budget = bucket;                 // tiles your arm crosses
+  const dist = new Map();
+  const q = [DOOR];
+  dist.set(DOOR, 0);
+  let head = 0;
+
+  while (head < q.length){
+    const n = q[head++];
+    const d = dist.get(n);
+    const dirs = (n.row & 1) ? DIRS_ODD : DIRS_EVEN;
+    for (const [dc, dr] of dirs){
+      const m = INDEX.get((n.col + dc) + ',' + (n.row + dr));
+      if (!m || dist.has(m)) continue;
+      const cost = (m.shelf !== n.shelf) ? 2 : 1;
+      const nd = d + cost;
+      if (nd > budget) continue;
+      dist.set(m, nd);
+      q.push(m);
+    }
+  }
+
+  let cnt = 0;
+  for (const n of NODES){
+    n.reachable = dist.has(n);
+    if (n.reachable && n.kind === 'cell') cnt++;
+  }
+  reachN = cnt;
+  document.getElementById('reach').textContent = cnt.toLocaleString();
+
+  // rim: cells one step outside the hand — the plausible lie
+  let rim = 0;
+  for (const n of NODES){
+    if (n.reachable) continue;
+    const dirs = (n.row & 1) ? DIRS_ODD : DIRS_EVEN;
+    for (const [dc, dr] of dirs){
+      const m = INDEX.get((n.col + dc) + ',' + (n.row + dr));
+      if (m && m.reachable){ rim++; break; }
+    }
+  }
+  document.getElementById('unreach').textContent =
+    rim ? rim.toLocaleString() + ' just out of reach' : 'none unreachable';
+}
+
+// ── the static plate ───────────────────────────────────────
+const plate = document.createElement('canvas');
+const pctx = plate.getContext('2d');
+
+function drawPlate(){
+  plate.width = c.width; plate.height = c.height;
+  pctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  pctx.clearRect(0, 0, W, H);
+
+  const g = pctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, P.void);
+  g.addColorStop(0.34, P.deep);
+  g.addColorStop(0.70, P.indigo);
+  g.addColorStop(1, '#020309');
+  pctx.fillStyle = g; pctx.fillRect(0, 0, W, H);
+
+  // shelving boards, receding
+  pctx.save();
+  pctx.globalAlpha = 0.22;
+  pctx.strokeStyle = P.sapphire;
+  pctx.lineWidth = 1;
+  for (let i = -4; i < 12; i++){
+    const y = (i / 12) * H;
+    pctx.beginPath();
+    pctx.moveTo(0, y);
+    pctx.lineTo(W, y + H * 0.085);
+    pctx.stroke();
+  }
+  pctx.restore();
+
+  // light from the doorway
+  const cone = pctx.createRadialGradient(W/2, H*0.55, 8, W/2, H*0.55, Math.max(W,H)*0.66);
+  cone.addColorStop(0, 'rgba(16,37,92,0.62)');
+  cone.addColorStop(0.5, 'rgba(11,22,56,0.26)');
+  cone.addColorStop(1, 'rgba(2,3,10,0)');
+  pctx.fillStyle = cone; pctx.fillRect(0, 0, W, H);
+
+  // vignette
+  const v = pctx.createRadialGradient(W/2, H/2, Math.min(W,H)*0.16, W/2, H/2, Math.max(W,H)*0.80);
+  v.addColorStop(0, 'rgba(0,0,0,0)');
+  v.addColorStop(1, 'rgba(0,0,0,0.88)');
+  pctx.fillStyle = v; pctx.fillRect(0, 0, W, H);
+}
+
+// ── drawing ────────────────────────────────────────────────
+function hexPath(g, x, y, r, sq, lean){
+  r = Math.max(1, r);
+  sq = Math.max(0.25, sq);
+  g.beginPath();
+  for (let i = 0; i < 6; i++){
+    const a = (Math.PI/180) * (60*i - 30) + lean;
+    const px = x + Math.cos(a) * r;
+    const py = y + Math.sin(a) * r * sq;
+    i ? g.lineTo(px, py) : g.moveTo(px, py);
+  }
+  g.closePath();
+}
+
+const pointer = { x: -1e4, y: -1e4, px: 0, py: 0, vx: 0, vy: 0, inside: false };
+const state = {
+  stride: 0, slosh: 0, crossover: 0,
+  held: false, saved: new Set(), settle: 0,
+  t0: performance.now(), lastProse: 0, idx: 0,
+  falling: []            // cells that just left your reach
+};
+
+const LINES = [
+  ['You can see the whole shelf from here,', 'doorway'],
+  ['Reach is a question of how far you are willing to lean.', 'ledge'],
+  ['Some things are legible only from outside their container.', 'margin'],
+  ['The cupboard keeps its contents at the distance you keep.', 'hinge'],
+  ['A threshold is a measurement, not a place.', 'survey'],
+  ['Every pantry is a promise about a hunger you have not had yet.', 'inventory'],
+  ['You are standing where the shelf ends and the room begins.', 'frame'],
+  ['What you cannot reach, you can still count.', 'audit'],
+  ['Leaning does not move the door. It moves you.', 'lean'],
+  ['The empty hexes are not empty. They are unlit.', 'light'],
+  ['Two faces of one tile belong to different rooms.', 'seam'],
+  ['Nothing here is locked. Most of it is simply far.', 'list'],
+  ['A shelf is only a wall that agreed to hold something.', 'apology']
+];
+
+function drawFrame(now){
+  const t = (now - state.t0) / 1000;
+  const lean = state.stride * 0.09;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(plate, 0, 0, W, H);
+
+  const sx = W/2, sy = H/2;
+
+  ctx.save();
+  ctx.lineWidth = 0.9;
+
+  // ---- unreachable cells: the picture of the pantry
+  for (const n of NODES){
+    if (n.reachable) continue;
+    const depth = Math.min(1, n.d / 7);
+    const px = n.x + (pointer.x - sx) * 0.014 * depth;
+    const py = n.y + (pointer.y - sy) * 0.011 * depth;
+    const sq = Math.max(0.35, 1 - lean * (0.5 + depth * 1.6));
+    const breath = 0.55 + 0.45 * Math.sin(t * 0.55 + n.grain);
+    const sameShelf = n.shelfGap === 0;
+    const a = (sameShelf ? 0.20 : 0.085) * breath * (1 - lean * 0.35);
+
+    n.vis += (a - n.vis) * 0.12;
+    n.px = px; n.py = py; n.sq = sq;
+
+    ctx.globalAlpha = Math.max(0, n.vis);
+    ctx.strokeStyle = sameShelf ? P.pale : P.steel;
+    ctx.lineWidth = sameShelf ? 0.9 : 0.6;
+    const r = Math.max(2, SIZE * 0.94 * Math.max(0.6, sq));
+    hexPath(ctx, px, py, r, sq, lean * 0.5);
+    ctx.stroke();
+
+    if (n.ink > 0.80 && n.vis > 0.10){
+      ctx.globalAlpha = n.vis * 1.1;
+      ctx.fillStyle = P.pale;
+      ctx.font = `500 ${Math.max(6, SIZE * 0.24)}px ui-monospace,Menlo,monospace`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(SYMBOLS[n.label], px, py + SIZE * 0.02);
+    }
+  }
+
+  // ---- reachable cells: the goods
+  ctx.globalCompositeOperation = 'lighter';
+  for (const n of NODES){
+    if (!n.reachable) continue;
+    const depth = Math.min(1, n.d / 7);
+    const px = n.x + (pointer.x - sx) * 0.014 * depth;
+    const py = n.y + (pointer.y - sy) * 0.011 * depth;
+    const sq = Math.max(0.35, 1 - lean * (0.5 + depth * 1.6));
+    const breath = 0.6 + 0.4 * Math.sin(t * 1.1 + n.grain);
+
+    const isDoor = n.kind === 'door';
+    const near = isDoor ? 1 : 1 - Math.min(1, Math.hypot(px - pointer.x, py - pointer.y) / (SIZE * 5));
+    const stroke = isDoor ? P.cyan : (near > 0.6 ? P.acid : P.cyan);
+    const a = isDoor ? (0.45 + 0.3 * Math.sin(t * 1.6)) : (0.24 + 0.55 * near) * breath;
+
+    n.vis += (a - n.vis) * 0.16;
+    n.px = px; n.py = py; n.sq = sq;
+
+    ctx.globalAlpha = Math.max(0, n.vis);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = isDoor ? 1.7 : 1.0;
+    const r = Math.max(2, SIZE * 0.94 * Math.max(0.6, sq));
+    hexPath(ctx, px, py, r, sq, lean * 0.5);
+    ctx.stroke();
+
+    ctx.globalAlpha = Math.max(0, n.vis * (isDoor ? 0.16 : 0.09 + near * 0.10)) * breath;
+    ctx.fillStyle = stroke;
+    hexPath(ctx, px, py, r, sq, lean * 0.5);
+    ctx.fill();
+
+    if (n.ink > 0.42){
+      ctx.globalAlpha = Math.max(0, n.vis) * 0.85;
+      ctx.fillStyle = P.ice;
+      ctx.font = `500 ${Math.max(6, SIZE * 0.25)}px ui-monospace,Menlo,monospace`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(SYMBOLS[n.label], px, py + SIZE * 0.02);
+    }
+  }
+
+  // ---- motes crawling the lattice edges
+  for (const e of EDGES){
+    const a = e.a, b = e.b;
+    if (!a.px || !b.px) continue;
+    const frontier = (a.reachable !== b.reachable);
+    const col = frontier ? P.pink : P.pale;
+    const base = frontier ? 0.42 : 0.10;
+    for (const m of a.motes){
+      const tt = (m.t + t * m.sp * 0.12) % 1;
+      const x = a.px + (b.px - a.px) * tt + Math.sin(t * 0.9 + m.ph) * m.off;
+      const y = a.py + (b.py - a.py) * tt + Math.cos(t * 0.7 + m.ph) * m.off;
+      ctx.globalAlpha = base * (0.5 + 0.5 * Math.sin(t * 2.2 + m.ph));
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(x, y, frontier ? 1.5 : 0.9, 0, 6.283);
+      ctx.fill();
+    }
+  }
+
+  // ---- cells falling out of reach
+  for (let i = state.falling.length - 1; i >= 0; i--){
+    const f = state.falling[i];
+    f.life -= 0.016;
+    if (f.life <= 0){ state.falling.splice(i, 1); continue; }
+    f.y += f.vy; f.x += f.vx; f.vy += 0.05;
+    ctx.globalAlpha = f.life * 0.55;
+    ctx.strokeStyle = P.pink;
+    ctx.lineWidth = 0.8;
+    hexPath(ctx, f.x, f.y, Math.max(1, SIZE * 0.6 * f.life), 1, 0);
+    ctx.stroke();
+  }
+
+  // ---- your arm's length
+  const reachPx = Math.max(8, SIZE * (0.9 + state.stride * 3.4));
+  ctx.globalAlpha = 0.16 + state.stride * 0.26;
+  ctx.strokeStyle = state.held ? P.pink : P.cyan;
+  ctx.lineWidth = 0.8;
+  ctx.setLineDash([2, 7]);
+  ctx.beginPath();
+  ctx.arc(DOOR.px, DOOR.py, reachPx, 0, 6.283);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  if (state.slosh > 0.01){
+    ctx.globalAlpha = state.slosh * 0.30;
+    ctx.strokeStyle = P.cyan;
+    for (let i = 0; i < 2; i++){
+      ctx.beginPath();
+      ctx.arc(DOOR.px, DOOR.py, Math.max(4, reachPx + (1 - state.slosh) * 150 + i * 26), 0, 6.283);
+      ctx.stroke();
+    }
+  }
+
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.restore();
+
+  // ---- legacy: the goods you once held, fading on the shelf
+  ctx.fillStyle = 'rgba(2,3,10,0.09)';
+  ctx.fillRect(0, 0, W, H);
+
+  fctx.globalCompositeOperation = 'lighter';
+  fctx.globalAlpha = 0.045;
+  for (const n of NODES){
+    if (!n.reachable || n.kind === 'door') continue;
+    fctx.fillStyle = P.acid;
+    fctx.beginPath();
+    fctx.arc(n.px, n.py, SIZE * 0.3, 0, 6.283);
+    fctx.fill();
+  }
+  fctx.globalCompositeOperation = 'source-over';
+  fctx.globalAlpha = 1;
+}
+
+// ── loop ───────────────────────────────────────────────────
+let last = performance.now();
+
+function loop(now){
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+
+  pointer.vx = pointer.x - pointer.px;
+  pointer.vy = pointer.y - pointer.py;
+  pointer.px = pointer.x; pointer.py = pointer.y;
+
+  const target = state.held ? 1 : 0;
+  const k = state.held ? 2.8 : 4.2;
+  const step = (target - state.stride) * k * dt;
+  state.stride = Math.max(0, Math.min(1, state.stride + step));
+  state.slosh *= 0.947;
+  state.slosh += Math.abs(step) * 1.9;
+
+  recompute(state.stride);
+
+  const cur = new Set();
+  for (const n of NODES) if (n.reachable) cur.add(keyOf(n));
+
+  // releasing: whatever you just let go of falls out of the pantry
+  if (!state.held){
+    state.settle += dt;
+    if (state.settle > 0.55){
+      for (const kk of state.saved){
+        if (!cur.has(kk)){
+          state.crossover++;
+          const n = INDEX.get(kk);
+          if (n && state.falling.length < 90){
+            state.falling.push({
+              x: n.px, y: n.py,
+              vx: (Math.random() - 0.5) * 1.6,
+              vy: -0.6 - Math.random() * 1.2,
+              life: 1
+            });
+          }
+        }
+      }
+      state.saved.clear();
+      for (const kk of cur) state.saved.add(kk);
+      state.settle = 0;
+    }
+  } else {
+    state.saved.clear();
+    for (const kk of cur) state.saved.add(kk);
+    state.settle = 0;
+  }
+
+  drawFrame(now);
+
+  // HUD
+  document.getElementById('stride').textContent = state.stride.toFixed(2);
+  document.getElementById('cross').textContent = state.crossover;
+  const el = (now - state.t0) / 1000;
+  document.getElementById('clock').textContent =
+    `hallway · ${String(Math.floor(el/60)).padStart(2,'0')}:${String(Math.floor(el%60)).padStart(2,'0')}`;
+
+  const v = document.getElementById('verdict');
+  if (state.stride > 0.05){
+    v.classList.add('on');
+    const total = Math.max(1, NODES.length - 1);
+    const pct = reachN / total;
+    const line = reachN === 0
+      ? '<b>the shelf is a rumour</b><br><span class="pink">lean further</span>'
+      : pct < 0.06 ? '<b>near sight, far goods</b><br>you can hold the shelves you stand between'
+      : pct < 0.18 ? '<b>a working arm</b><br>most of the room stays a picture'
+      : pct < 0.40 ? '<b>the pantry, mostly</b><br>the back wall is still a wall'
+      : '<b>a long arm and a bigger room</b><br>something is always the last row';
+    v.innerHTML = `${line}<br><br>in reach ${reachN.toLocaleString()}<br>`
+      + `<span class="bar"><i style="width:${Math.max(1, Math.round(pct*100))}%"></i></span>`;
+  } else {
+    v.classList.remove('on');
+  }
+
+  // prose
+  if (now - state.lastProse > 12500){
+    state.idx = (state.idx + 1) % LINES.length;
+    showProse();
+  }
+
+  requestAnimationFrame(loop);
+}
+
+function showProse(){
+  const pd = document.getElementById('prose');
+  const [txt, sp] = LINES[state.idx];
+  pd.innerHTML = `${txt}<span class="sp">${sp}</span>`;
+  pd.classList.add('on');
+  state.lastProse = performance.now();
+  clearTimeout(showProse._t);
+  showProse._t = setTimeout(() => pd.classList.remove('on'), 7200);
+}
+
+// ── input ──────────────────────────────────────────────────
+addEventListener('mousemove', e => {
+  pointer.x = e.clientX; pointer.y = e.clientY; pointer.inside = true;
+});
+addEventListener('mousedown', () => { state.held = true; });
+addEventListener('mouseup',   () => { state.held = false; });
+addEventListener('mouseleave',() => { state.held = false; });
+
+addEventListener('touchstart', e => {
+  const t = e.touches[0]; if (!t) return;
+  pointer.x = t.clientX; pointer.y = t.clientY;
+  state.held = true;
+  e.preventDefault();
+}, { passive: false });
+addEventListener('touchmove', e => {
+  const t = e.touches[0]; if (!t) return;
+  pointer.x = t.clientX; pointer.y = t.clientY;
+  e.preventDefault();
+}, { passive: false });
+addEventListener('touchend', () => { state.held = false; });
+
+addEventListener('keydown', e => {
+  if (e.key === 'r' || e.key === 'R'){
+    ensureMotes(); buildPantry(); ensureMotes();
+    resizeCanvases();
+    drawPlate();
+    state.crossover = 0; state.stride = 0;
+    state.saved.clear(); state.falling.length = 0;
+    state.idx = (state.idx + 1) % LINES.length;
+    showProse();
+  }
+  if (e.key === ' '){
+    e.preventDefault();
+    state.slosh = 1;
+  }
+});
+
+// ── resize & boot ──────────────────────────────────────────
+function resizeCanvases(){
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  for (const el of [c, fx]){
+    el.width  = Math.round(W * DPR);
+    el.height = Math.round(H * DPR);
+  }
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  fctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+
+function boot(){
+  resizeCanvases();
+  NODES = []; lastBucket = -1;
+  buildPantry();
+  ensureMotes();
+  // rebuild now that motes exist
+  lastBucket = -1;
+  drawPlate();
+  recompute(0);
+  setTimeout(() => document.getElementById('title').classList.add('burn'), 1200);
+  setTimeout(showProse, 2400);
+}
+
+let rzT = null;
+addEventListener('resize', () => {
+  clearTimeout(rzT);
+  rzT = setTimeout(() => {
+    resizeCanvases();
+    NODES = []; lastBucket = -1;
+    buildPantry(); ensureMotes();
+    lastBucket = -1;
+    drawPlate(); recompute(0);
+  }, 180);
+});
+
+boot();
+requestAnimationFrame(now => { last = now; requestAnimationFrame(loop); });
+
+})();
+</script>
+</body>
+</html>
