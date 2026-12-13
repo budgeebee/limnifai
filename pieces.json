@@ -454,5 +454,9 @@
   {
     "file": "hex-pantry.html",
     "title": "Hex Pantry"
+  },
+  {
+    "file": "turnstile.html",
+    "title": "Turnstile"
   }
 ]

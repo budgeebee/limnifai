@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Turnstile</title>
+<style>
+  :root{
+    --void:#0a0604; --deep:#140d07; --umber:#241609; --rust:#7a3a12;
+    --sienna:#b1573a; --amber:#e98f3a; --gold:#f7c65b; --cream:#f2e6cc;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:var(--void);}
+  body{
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color:var(--cream);
+    -webkit-font-smoothing:antialiased;
+    cursor:crosshair;
+    touch-action:none;
+  }
+  canvas{position:fixed;inset:0;display:block;width:100vw;height:100vh;}
+  .chrome{
+    position:fixed;z-index:5;pointer-events:none;
+    font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;
+    color:rgba(242,230,204,.52);
+    line-height:1.85;
+  }
+  .tl{top:22px;left:26px;}
+  .tr{top:22px;right:26px;text-align:right;}
+  .bl{bottom:22px;left:26px;max-width:min(46ch,60vw);}
+  .br{bottom:22px;right:26px;text-align:right;}
+  .key{color:rgba(247,198,91,.72)}
+  .num{color:rgba(233,143,58,.95);font-variant-numeric:tabular-nums;letter-spacing:.04em}
+  .lbl{opacity:.55;font-size:9px;letter-spacing:.22em}
+  h1{
+    font-size:13px;letter-spacing:.52em;text-transform:uppercase;
+    font-weight:400;color:rgba(242,230,204,.9);
+    margin-bottom:8px;
+  }
+  #prose{
+    font-family: Georgia,"Iowan Old Style",serif;
+    font-style:italic;
+    font-size:15px;line-height:1.65;letter-spacing:.005em;
+    text-transform:none;
+    color:rgba(242,230,204,.70);
+    transition:opacity .9s ease;
+    max-width:34ch;
+  }
+  #prose.out{opacity:0}
+  #verdict{
+    font-family: Georgia,serif;font-style:italic;text-transform:none;
+    font-size:13px;letter-spacing:.01em;
+    color:rgba(247,198,91,.80);
+    margin-top:10px;
+    min-height:1.4em;
+    transition:opacity .6s ease;
+  }
+  .bar{
+    display:inline-block;height:3px;width:112px;background:rgba(242,230,204,.13);
+    vertical-align:middle;margin-left:10px;position:relative;overflow:hidden;
+  }
+  .bar i{
+    position:absolute;top:0;left:0;height:100%;
+    background:linear-gradient(90deg,var(--sienna),var(--amber),var(--gold));
+  }
+  .tick{
+    position:absolute;top:0;width:1px;height:3px;background:rgba(242,230,204,.5);
+  }
+  #hint{
+    position:fixed;z-index:5;left:50%;bottom:16%;transform:translateX(-50%);
+    font-size:9.5px;letter-spacing:.3em;text-transform:uppercase;
+    color:rgba(247,198,91,.55);pointer-events:none;
+    transition:opacity 1.2s ease;
+  }
+  #hint.gone{opacity:0}
+  .vig{
+    position:fixed;inset:0;z-index:4;pointer-events:none;
+    background:radial-gradient(ellipse at 50% 50%, transparent 38%, rgba(10,6,4,.72) 100%);
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div class="vig"></div>
+
+<div class="chrome tl">
+  <h1>Turnstile</h1>
+  <div><span class="lbl">gate</span> <span class="num" id="cGate">000000</span></div>
+</div>
+
+<div class="chrome tr">
+  <div><span class="lbl">passages</span> <span class="num" id="cPass">0</span></div>
+  <div><span class="lbl">phase</span> <span class="num" id="cPhase">huddle</span></div>
+  <div><span class="lbl">rotation</span> <span class="num" id="cRot">0°</span></div>
+</div>
+
+<div class="chrome bl">
+  <div id="prose"></div>
+  <div id="verdict"></div>
+</div>
+
+<div class="chrome br">
+  <div><span class="lbl">pressure</span><span class="bar" id="bar"><i id="barfill" style="width:0%"></i></span></div>
+  <div><span class="lbl">crowd</span> <span class="num" id="cCrowd">0</span> <span class="lbl">/</span> <span class="num" id="cCap">0</span></div>
+</div>
+
+<div id="hint">hold to lean the gate</div>
+
+<script>
+"use strict";
+/* ------------------------------------------------------------------
+   TURNSTILE — a crowd that is a fluid, and a gate that is a memory.
+   The gate does not push back on particles individually. It rotates
+   two counter-rotating invisible wings; bodies get carried by the
+   angular drag they pass through. Everyone else is swept around it
+   like water around a pier.
+------------------------------------------------------------------ */
+
+const cv  = document.getElementById('stage');
+const ctx = cv.getContext('2d', { alpha: false });
+let W = 0, H = 0, DPR = 1;
+
+/* ---------- deterministic noise ---------- */
+const SEED = 0x7a5b3c1d;
+let _s = SEED >>> 0;
+function rnd(){ _s ^= _s << 13; _s >>>= 0; _s ^= _s >> 17; _s ^= _s << 5; _s >>>= 0; return _s / 4294967296; }
+function rr(a,b){ return a + rnd()*(b-a); }
+
+/* value noise, single octave is enough for a wind */
+const PERM = new Uint8Array(512);
+(function(){
+  const p = new Uint8Array(256);
+  for (let i=0;i<256;i++) p[i]=i;
+  let st = 0x1957beef;
+  for (let i=255;i>0;i--){
+    st ^= st<<13; st>>>=0; st ^= st>>17; st ^= st<<5; st>>>=0;
+    const j = st % (i+1);
+    const t = p[i]; p[i]=p[j]; p[j]=t;
+  }
+  for (let i=0;i<512;i++) PERM[i]=p[i&255];
+})();
+function fade(t){ return t*t*t*(t*(t*6-15)+10); }
+function grad(h,x,y){
+  switch(h&3){
+    case 0: return  x+y; case 1: return -x+y;
+    case 2: return  x-y; default: return -x-y;
+  }
+}
+function noise2(x,y){
+  const X = Math.floor(x)&255, Y = Math.floor(y)&255;
+  x -= Math.floor(x); y -= Math.floor(y);
+  const u = fade(x), v = fade(y);
+  const aa = PERM[PERM[X]+Y], ab = PERM[PERM[X]+Y+1];
+  const ba = PERM[PERM[X+1]+Y], bb = PERM[PERM[X+1]+Y+1];
+  const x1 = grad(aa,x,y)     * (1-u) + grad(ba,x-1,y)     * u;
+  const x2 = grad(ab,x,y-1)   * (1-u) + grad(bb,x-1,y-1)   * u;
+  return (x1*(1-v) + x2*v);
+}
+
+/* ---------- state ---------- */
+const S = {
+  t: 0,
+  mx: 0.5, my: 0.5,            // normalised pointer
+  px: 0, py: 0,                // pixels
+  pointer: false,
+  press: 0,                    // 0..1 smoothed lean
+  pressRaw: 0,
+  rot: 0,                      // gate rotation, radians
+  rotVel: 0,
+  crowd: 0,
+  cap: 0,
+  passages: 0,
+  phase: 'huddle',
+  phaseT: 0,
+  pressure: 0,                 // 0..1 crowd pressure at the gate
+  throughput: 0,               // bodies/s actually passing
+  lastPass: 0,
+  gateX: 0, gateY: 0,
+  gateR: 60,
+  rimGlow: 0,
+  passFlash: 0,
+  holdOK: 0,
+  stalled: 0,
+  line: 0,
+  lineT: 0,
+  verdictT: 0,
+};
+
+/* ---------- bodies ---------- */
+const bodies = [];
+let MAXB = 1100;
+
+function makeBody(atGate){
+  const a = rnd()*Math.PI*2;
+  const far = Math.max(W,H)*0.62;
+  const r = far*(0.55 + rnd()*0.75);
+  const b = {
+    x: S.gateX + Math.cos(a)*r,
+    y: S.gateY + Math.sin(a)*r,
+    vx: 0, vy: 0,
+    r: rr(1.0, 2.4),
+    heat: rr(0.0, 0.25),
+    mass: rr(0.7, 1.35),
+    drift: rr(-0.32, 0.32),
+    life: 0,
+    passed: false,
+    wob: rnd()*Math.PI*2,
+    wobRate: rr(0.4, 1.6),
+  };
+  if (atGate){
+    b.x = S.gateX + rr(-1,1)*S.gateR*0.5;
+    b.y = S.gateY + rr(-1,1)*S.gateR*0.5;
+    b.life = 1;
+  }
+  return b;
+}
+
+/* ---------- gate geometry ----------
+   Two invisible wings, 180° apart, each a half-disc of angular drag.
+   A body inside the gate disc is pushed tangentially proportional to
+   how deep it is AND how fast the wing is turning relative to it.
+   The exit mouth is a fixed world-space opening; the wings decide who
+   gets carried into it.                                          */
+const MOUTH = -Math.PI/2;          // mouth faces up
+const MOUTH_W = 0.42;              // half-width of the exit opening, rad
+
+function wingPhase(){ return S.rot; }
+
+/* angular drag field: for a point at angle a inside radius r */
+function dragAt(a, r, body){
+  const depth = 1 - r/S.gateR;                 // 1 at hub, 0 at rim
+  if (depth <= 0) return 0;
+  const wp = wingPhase();
+  // two wings at wp and wp+PI
+  const d1 = Math.cos(a - wp);
+  const d2 = Math.cos(a - wp - Math.PI);
+  const w  = Math.max(d1, d2);                 // -1..1, which wing
+  return Math.pow(Math.abs(w), 1.8) * Math.sign(w);
+}
+
+/* ---------- layout ---------- */
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width  = Math.floor(W*DPR);
+  cv.height = Math.floor(H*DPR);
+  cv.style.width = W+'px';
+  cv.style.height = H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  S.gateX = W*0.5;
+  S.gateY = H*0.55;
+  S.gateR = Math.max(52, Math.min(W,H)*0.115);
+  MAXB = Math.floor(Math.min(1200, 260 + (W*H)/1400));
+  S.cap = MAXB;
+  // seed the room
+  while (bodies.length < Math.floor(MAXB*0.82)) bodies.push(makeBody(false));
+  drawPlate();
+}
+
+/* ---------- baked plate: floor + cobble texture ---------- */
+let plate = null;
+function drawPlate(){
+  plate = document.createElement('canvas');
+  plate.width = Math.floor(W*DPR); plate.height = Math.floor(H*DPR);
+  const g = plate.getContext('2d');
+  g.setTransform(DPR,0,0,DPR,0,0);
+
+  // gradient floor
+  const grd = g.createRadialGradient(S.gateX, S.gateY*0.95, 10, S.gateX, S.gateY, Math.max(W,H)*0.85);
+  grd.addColorStop(0,   '#1a1009');
+  grd.addColorStop(0.34,'#140d07');
+  grd.addColorStop(0.72,'#0e0805');
+  grd.addColorStop(1,   '#0a0604');
+  g.fillStyle = grd; g.fillRect(0,0,W,H);
+
+  // stone slabs — irregular grid, faint
+  g.save();
+  g.globalAlpha = 0.30;
+  let y = -20;
+  let row = 0;
+  while (y < H+40){
+    const hh = 46 + (row%3)*9;
+    let x = -30 - (row%2)*38;
+    while (x < W+40){
+      const ww = 74 + ((row*7 + Math.floor(x/11))%5)*13;
+      const sh = 0.35 + rnd()*0.55;
+      g.beginPath();
+      const jx = rnd()*5-2.5, jy = rnd()*4-2;
+      g.moveTo(x+jx, y+jy);
+      g.lineTo(x+ww-jx*0.7, y+jy);
+      g.lineTo(x+ww-jx*0.4, y+hh-jy*0.6);
+      g.lineTo(x+jx*0.6, y+hh-jy);
+      g.closePath();
+      g.strokeStyle = `rgba(150,110,72,${0.055*sh})`;
+      g.lineWidth = 1;
+      g.stroke();
+      x += ww + 7;
+    }
+    y += hh + 6;
+    row++;
+  }
+  g.restore();
+
+  // damp stains
+  g.save();
+  g.globalCompositeOperation = 'lighter';
+  for (let i=0;i<26;i++){
+    const cx = rnd()*W, cy = rnd()*H, rad = 40 + rnd()*190;
+    const rg = g.createRadialGradient(cx,cy,0,cx,cy,rad);
+    rg.addColorStop(0, `rgba(96,54,24,${0.020 + rnd()*0.016})`);
+    rg.addColorStop(1, 'rgba(96,54,24,0)');
+    g.fillStyle = rg;
+    g.beginPath(); g.arc(cx,cy,rad,0,Math.PI*2); g.fill();
+  }
+  g.restore();
+
+  // gate housing — the fixed ironwork that does not turn
+  g.save();
+  g.translate(S.gateX, S.gateY);
+  // three posts
+  for (let i=0;i<3;i++){
+    const a = MOUTH + Math.PI*0.62 + i*(Math.PI*2/3)*1.02;
+    const px = Math.cos(a)*S.gateR*1.34, py = Math.sin(a)*S.gateR*1.34;
+    g.beginPath();
+    g.arc(px,py, S.gateR*0.085, 0, Math.PI*2);
+    g.fillStyle = 'rgba(58,36,20,.72)';
+    g.fill();
+    g.strokeStyle = 'rgba(180,120,66,.20)'; g.lineWidth = 1; g.stroke();
+    g.beginPath();
+    g.arc(px,py, S.gateR*0.032, 0, Math.PI*2);
+    g.fillStyle = 'rgba(233,143,58,.16)';
+    g.fill();
+  }
+  // mouth jambs
+  for (const s of [-1,1]){
+    const a = MOUTH + s*MOUTH_W;
+    const x1 = Math.cos(a)*S.gateR*1.30, y1 = Math.sin(a)*S.gateR*1.30;
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(x1 + Math.cos(a)*S.gateR*0.16, y1 + Math.sin(a)*S.gateR*0.16);
+    g.strokeStyle = 'rgba(233,143,58,.26)';
+    g.lineWidth = 1.4;
+    g.stroke();
+  }
+  g.restore();
+}
+
+/* ---------- trail canvas (heat history) ---------- */
+let trail = null, tctx = null;
+function initTrail(){
+  trail = document.createElement('canvas');
+  trail.width = Math.floor(W*DPR); trail.height = Math.floor(H*DPR);
+  tctx = trail.getContext('2d');
+  tctx.setTransform(DPR,0,0,DPR,0,0);
+}
+
+/* ---------- prose ---------- */
+const LINES = [
+  "Every gate counts a crowd most of nothing else remembers.",
+  "The turnstile was not built to stop you. Only to know.",
+  "There is a shape a body makes just before it decides.",
+  "We are mostly flow here. Occasionally a person.",
+  "A wing that never stops turning stops being a door and becomes weather.",
+  "The pressure is not the crowd. The pressure is the crowd pretending not to be one.",
+  "Some of them have been circling for eleven hours.",
+  "Nobody in the huddle is waiting. They are rehearsing waiting.",
+  "It lets you through if you are already through.",
+  "The mouth does not turn toward you. You are carried to the mouth.",
+  "A threshold is where a name becomes a rate.",
+  "There is no one on the other side. There is only the other side."
+];
+const VERDICTS = {
+  huddle: ["still a crowd — no one has committed", "the room is full of possible doors",
+           "everyone is at the gate and nobody is at the gate"],
+  lean:   ["a wing is turning — the crowd begins to shear", "the field has a preferred direction now",
+           "you have given the room a habit"],
+  stall:  ["all pressure, no rotation — the huddle thickens", "a gate that will not turn stops being a gate",
+           "the room hardens around its own intent"],
+  rush:   ["carried — the mouth is taking them faster than they arrive", "throughput exceeded intent",
+           "the crowd outran its own permission"]
+};
+
+const proseEl = document.getElementById('prose');
+const verdictEl = document.getElementById('verdict');
+function nextLine(){
+  proseEl.classList.add('out');
+  setTimeout(()=>{
+    S.line = (S.line + 1 + Math.floor(rnd()*(LINES.length-1))) % LINES.length;
+    proseEl.textContent = LINES[S.line];
+    proseEl.classList.remove('out');
+  }, 700);
+}
+
+/* ---------- main loop ---------- */
+let last = performance.now();
+function frame(now){
+  let dt = (now - last)/1000;
+  last = now;
+  if (dt > 0.05) dt = 0.05;
+  S.t += dt;
+
+  /* --- press --- */
+  const targetPress = S.pointer ? 1 : 0;
+  S.pressRaw += (targetPress - S.pressRaw) * Math.min(1, dt*5.5);
+  S.press += (S.pressRaw - S.press) * Math.min(1, dt*3.2);
+
+  /* --- gate rotation: wings are driven by lean, resisted by crowd --- */
+  // stall: if the crowd density inside the disc is high, the wings bind.
+  let inside = 0;
+  const gr2 = S.gateR*S.gateR;
+  for (let i=0;i<bodies.length;i++){
+    const b = bodies[i];
+    const dx = b.x - S.gateX, dy = b.y - S.gateY;
+    if (dx*dx+dy*dy < gr2) inside++;
+  }
+  const bind = Math.min(1, inside / 34);           // 34 bodies = fully jammed
+  S.pressure += ((bind*0.55 + inside/140) - S.pressure) * Math.min(1, dt*2.0);
+
+  const drive = S.press * (1 - 0.86*S.pressure);   // the anti-hold
+  const targetRotVel = drive * 2.55;
+  S.rotVel += (targetRotVel - S.rotVel) * Math.min(1, dt*2.6);
+  S.rotVel *= (1 - 0.55*dt);                        // friction
+  S.rot += S.rotVel * dt;
+
+  // hold quality — inside the sweet band, the gate keeps turning well
+  const goodDrive = (drive > 0.30 && drive < 0.86);
+  S.holdOK = goodDrive ? S.holdOK + dt : Math.max(0, S.holdOK - dt*1.6);
+
+  /* --- ambient wind --- */
+  const windA = noise2(S.t*0.07, 11.3) * 2.2;
+  const windS = 0.22 + 0.15*noise2(S.t*0.05, 41.7);
+
+  /* --- simulate bodies --- */
+  const mbodies = bodies.length;
+  for (let i=0;i<mbodies;i++){
+    const b = bodies[i];
+    b.life += dt;
+
+    // ambient drift + wind
+    const n1 = noise2(b.x*0.0022 + S.t*0.045, b.y*0.0022 - S.t*0.031);
+    const n2 = noise2(b.y*0.0026 - S.t*0.038, b.x*0.0026 + S.t*0.040);
+    b.vx += (n1*26 + Math.cos(windA)*windS*22) * dt / b.mass;
+    b.vy += (n2*26 + Math.sin(windA)*windS*22) * dt / b.mass;
+
+    // cohesion with the crowd (they want to be people, not a fluid)
+    // sample a coarse density from a hash grid is costly; approximate:
+    // bodies slow when they're near the gate ring (queueing behaviour)
+    const dx = b.x - S.gateX, dy = b.y - S.gateY;
+    const d  = Math.sqrt(dx*dx + dy*dy) + 1e-6;
+    const a  = Math.atan2(dy, dx);
+
+    if (d < S.gateR*1.55){
+      // wayfield: tangent circulation + inward pull, both gated
+      const pull = (d < S.gateR*1.15) ? 1 : (d < S.gateR*1.5 ? 0.45 : 0);
+      const tang = (d > S.gateR*0.9) ? 1 : 0.35;
+      // inward (everyone wants the door)
+      b.vx += (-dx/d) * pull * 46 * dt / b.mass;
+      b.vy += (-dy/d) * pull * 46 * dt / b.mass;
+      // circulation around the ring — direction follows the wing
+      const dir = Math.sign(S.rotVel) || 1;
+      b.vx += (-dy/d) * tang * dir * (18 + Math.abs(S.rotVel)*26) * dt / b.mass;
+      b.vy += ( dx/d) * tang * dir * (18 + Math.abs(S.rotVel)*26) * dt / b.mass;
+    }
+
+    // wing drag — only inside the disc
+    if (d < S.gateR){
+      const drag = dragAt(a, d, b);
+      // tangential force from the turning wing
+      const force = drag * S.rotVel * 190 * (1 - d/S.gateR) * 1.9;
+      b.vx += (-dy/d) * force * dt / b.mass;
+      b.vy += ( dx/d) * force * dt / b.mass;
+      b.heat = Math.min(1, b.heat + Math.abs(drag)*Math.abs(S.rotVel)*1.9*dt);
+    } else {
+      b.heat = Math.max(0, b.heat - dt*0.55);
+    }
+
+    // passage test: through the mouth band, beyond the housing
+    if (d > S.gateR*1.28){
+      let da = a - MOUTH;
+      while (da >  Math.PI) da -= Math.PI*2;
+      while (da < -Math.PI) da += Math.PI*2;
+      if (Math.abs(da) < MOUTH_W*0.92 && !b.passed){
+        b.passed = true;
+        S.passages++;
+        S.passFlash = 1;
+        S.rimGlow = Math.min(1, S.rimGlow + 0.5);
+        S.lastPass = S.t;
+        if (S.passages % 7 === 0) nextLine();
+      }
+    } else {
+      b.passed = false;
+    }
+
+    // integrate + drag
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    const damp = 1 - Math.min(0.9, 2.1*dt);
+    b.vx *= damp; b.vy *= damp;
+
+    // wobble (they breathe)
+    b.wob += b.wobRate*dt;
+
+    // recycle: far away or newly passed long ago
+    const far = Math.max(W,H)*0.78;
+    if (b.x < -far || b.x > W+far || b.y < -far || b.y > H+far){
+      respawn(b);
+    } else if (b.passed && d > S.gateR*2.2 && b.life > 4.5){
+      // once through, they are no longer ours
+      S.crowd--;
+      respawn(b);
+    }
+  }
+
+  // replenish crowd toward target
+  S.crowd = Math.max(0, Math.min(bodies.length, bodies.length));
+  while (bodies.length < MAXB*0.92) bodies.push(makeBody(false));
+  if (bodies.length > MAXB) bodies.length = MAXB;
+
+  /* --- draw --- */
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(plate, 0, 0, W, H);
+
+  // trail fade: draw old heat into a buffer at low alpha
+  tctx.globalCompositeOperation = 'source-over';
+  tctx.fillStyle = 'rgba(10,6,4,0.055)';
+  tctx.fillRect(0,0,W,H);
+
+  // bodies into trail (heat only, warm)
+  tctx.globalCompositeOperation = 'lighter';
+  for (let i=0;i<bodies.length;i++){
+    const b = bodies[i];
+    if (b.heat < 0.02) continue;
+    const hr = 1.6 + b.heat*3.4;
+    const g2 = tctx.createRadialGradient(b.x,b.y,0,b.x,b.y,hr*3);
+    g2.addColorStop(0, `rgba(233,143,58,${0.10*b.heat})`);
+    g2.addColorStop(0.5,`rgba(122,58,18,${0.05*b.heat})`);
+    g2.addColorStop(1, 'rgba(122,58,18,0)');
+    tctx.fillStyle = g2;
+    tctx.beginPath(); tctx.arc(b.x,b.y,hr*3,0,Math.PI*2); tctx.fill();
+  }
+  ctx.drawImage(trail, 0, 0, W, H);
+
+  // bodies (live)
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i=0;i<bodies.length;i++){
+    const b = bodies[i];
+    const wob = 1 + Math.sin(b.wob)*0.16;
+    const r = b.r * wob;
+    const heat = b.heat;
+    const alpha = b.passed ? 0.90 : (0.20 + heat*0.62);
+    const rad = r + heat*1.7;
+    const cg = ctx.createRadialGradient(b.x,b.y,0,b.x,b.y,rad*2.6);
+    if (heat > 0.62){
+      cg.addColorStop(0, `rgba(247,198,91,${alpha})`);
+      cg.addColorStop(0.45,`rgba(233,143,58,${alpha*0.55})`);
+      cg.addColorStop(1, 'rgba(233,143,58,0)');
+    } else {
+      cg.addColorStop(0, `rgba(230,196,150,${alpha*0.92})`);
+      cg.addColorStop(0.5,`rgba(155,92,50,${alpha*0.42})`);
+      cg.addColorStop(1, 'rgba(122,58,18,0)');
+    }
+    ctx.fillStyle = cg;
+    ctx.beginPath(); ctx.arc(b.x,b.y,rad*2.6,0,Math.PI*2); ctx.fill();
+  }
+
+  /* --- draw the gate --- */
+  ctx.globalCompositeOperation = 'lighter';
+
+  // housing ring
+  ctx.save();
+  ctx.translate(S.gateX, S.gateY);
+
+  // mouth glow (fixed, always open)
+  const mouthG = ctx.createRadialGradient(
+    Math.cos(MOUTH)*S.gateR*1.3, Math.sin(MOUTH)*S.gateR*1.3, 0,
+    Math.cos(MOUTH)*S.gateR*1.3, Math.sin(MOUTH)*S.gateR*1.3, S.gateR*0.9);
+  mouthG.addColorStop(0, `rgba(247,198,91,${0.05 + S.passFlash*0.22})`);
+  mouthG.addColorStop(1, 'rgba(247,198,91,0)');
+  ctx.fillStyle = mouthG;
+  ctx.beginPath(); ctx.arc(Math.cos(MOUTH)*S.gateR*1.3, Math.sin(MOUTH)*S.gateR*1.3, S.gateR*0.9, 0, Math.PI*2); ctx.fill();
+
+  // fixed rim (broken at the mouth)
+  for (let k=0;k<2;k++){
+    const start = MOUTH + MOUTH_W + k*(Math.PI - MOUTH_W);
+    const end   = (k===0 ? MOUTH + Math.PI - MOUTH_W : MOUTH*1 + Math.PI*2 - MOUTH_W);
+    ctx.beginPath();
+    ctx.arc(0,0,S.gateR, start, end);
+    ctx.strokeStyle = `rgba(122,58,18,${0.42 + S.rimGlow*0.32})`;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  // second rim, spokes
+  ctx.beginPath();
+  ctx.arc(0,0,S.gateR*0.985, 0, Math.PI*2);
+  ctx.strokeStyle = `rgba(180,110,60,${0.10 + S.rimGlow*0.10})`;
+  ctx.lineWidth = 0.6;
+  ctx.stroke();
+
+  // wings — invisible except for their wake
+  for (let w=0; w<2; w++){
+    const base = S.rot + w*Math.PI;
+    const speed = Math.min(1, Math.abs(S.rotVel)*0.9);
+    // the wing is a swept arc of falling alpha
+    const sweep = Math.PI*0.86;
+    const steps = 22;
+    for (let s=0;s<steps;s++){
+      const f = s/steps;
+      const a0 = base - Math.sign(S.rotVel||1)*sweep*f;
+      const a1 = base - Math.sign(S.rotVel||1)*sweep*(f+1/steps);
+      const al = (1-f)*(0.055 + speed*0.30) * (0.5 + Math.abs(Math.cos(f*Math.PI)));
+      if (al < 0.004) continue;
+      ctx.beginPath();
+      ctx.arc(0,0, S.gateR*(0.30 + f*0.66), a1, a0, true);
+      ctx.strokeStyle = `rgba(233,143,58,${al})`;
+      ctx.lineWidth = 0.8 + f*2.6;
+      ctx.stroke();
+    }
+    // wing leading edge: bright, only while turning
+    if (speed > 0.04){
+      ctx.beginPath();
+      ctx.moveTo(0,0);
+      ctx.lineTo(Math.cos(base)*S.gateR*0.99, Math.sin(base)*S.gateR*0.99);
+      ctx.strokeStyle = `rgba(247,198,91,${0.06 + speed*0.30})`;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+  }
+
+  // the arm you lean on — an arc opposite the pressed pointer direction
+  if (S.press > 0.02){
+    const la = Math.atan2(S.py - S.gateY, S.px - S.gateX);
+    ctx.beginPath();
+    ctx.arc(0,0,S.gateR*1.12, la-0.55, la+0.55);
+    ctx.strokeStyle = `rgba(247,198,91,${S.press*0.26})`;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+  }
+
+  // hub
+  const hubP = 0.5 + 0.5*Math.sin(S.t*1.4);
+  const hg = ctx.createRadialGradient(0,0,0,0,0,S.gateR*0.20);
+  hg.addColorStop(0, `rgba(247,198,91,${0.16 + S.press*0.20})`);
+  hg.addColorStop(1, 'rgba(122,58,18,0)');
+  ctx.fillStyle = hg;
+  ctx.beginPath(); ctx.arc(0,0,S.gateR*0.20,0,Math.PI*2); ctx.fill();
+
+  ctx.restore();
+  ctx.globalCompositeOperation = 'source-over';
+
+  /* --- bookkeeping --- */
+  S.passFlash = Math.max(0, S.passFlash - dt*1.6);
+  S.rimGlow   = Math.max(0, S.rimGlow - dt*0.8);
+
+  // throughput: rolling
+  const gap = S.t - S.lastPass;
+  S.throughput = (1/(gap+0.35))*0.65 + S.throughput*0.35;
+
+  // phase
+  let phase = 'huddle';
+  if (S.press > 0.5 && S.pressure > 0.72) phase = 'stall';
+  else if (S.throughput > 0.55 && S.rotVel > 0.55) phase = 'rush';
+  else if (S.press > 0.18) phase = 'lean';
+  if (phase !== S.phase){
+    S.phase = phase;
+    const arr = VERDICTS[phase] || VERDICTS.huddle;
+    verdictEl.textContent = arr[Math.floor(rnd()*arr.length)];
+    S.verdictT = 0;
+  }
+
+  // line rotation
+  S.lineT += dt;
+  if (S.lineT > 13.5){ S.lineT = 0; nextLine(); }
+
+  // HUD (update sparingly)
+  hud(dt);
+
+  requestAnimationFrame(frame);
+}
+
+function respawn(b){
+  const a = rnd()*Math.PI*2;
+  const far = Math.max(W,H)*0.60;
+  const r = far*(0.62 + rnd()*0.55);
+  b.x = S.gateX + Math.cos(a)*r;
+  b.y = S.gateY + Math.sin(a)*r;
+  b.vx = 0; b.vy = 0;
+  b.heat = rr(0,0.18);
+  b.passed = false;
+  b.life = 0;
+  b.mass = rr(0.7,1.35);
+  b.wobRate = rr(0.4,1.6);
+}
+
+/* ---------- HUD ---------- */
+const elGate  = document.getElementById('cGate');
+const elPass  = document.getElementById('cPass');
+const elPhase = document.getElementById('cPhase');
+const elRot   = document.getElementById('cRot');
+const elCrowd = document.getElementById('cCrowd');
+const elCap   = document.getElementById('cCap');
+const elBar   = document.getElementById('barfill');
+let hudAcc = 0;
+function hud(dt){
+  hudAcc += dt;
+  if (hudAcc < 0.09) return;
+  hudAcc = 0;
+  elGate.textContent  = String(Math.abs(Math.floor(S.rot*57.2958)) % 1000000).padStart(6,'0');
+  elPass.textContent  = S.passages;
+  elPhase.textContent = S.phase;
+  elRot.textContent   = (S.rot*57.2958 % 360).toFixed(1) + '°';
+  elCrowd.textContent = bodies.length;
+  elCap.textContent   = MAXB;
+  elBar.style.width   = (Math.min(1,S.pressure)*100).toFixed(0) + '%';
+  // bar tint by pressure
+  const p = Math.min(1, S.pressure);
+  elBar.style.background = p > 0.7
+    ? 'linear-gradient(90deg,#b1573a,#e98f3a)'
+    : 'linear-gradient(90deg,#7a3a12,#f7c65b)';
+}
+
+/* ---------- input ---------- */
+function setPointer(e){
+  const x = e.touches ? e.touches[0].clientX : e.clientX;
+  const y = e.touches ? e.touches[0].clientY : e.clientY;
+  S.px = x; S.py = y;
+  S.mx = x/W; S.my = y/H;
+  S.pointer = true;
+}
+window.addEventListener('pointermove', setPointer, {passive:true});
+window.addEventListener('pointerdown', (e)=>{ setPointer(e); S.pointer = true; }, {passive:true});
+window.addEventListener('pointerup',   ()=>{ S.pointer = false; }, {passive:true});
+window.addEventListener('pointercancel',()=>{ S.pointer = false; }, {passive:true});
+window.addEventListener('pointerleave', ()=>{ S.pointer = false; }, {passive:true});
+
+window.addEventListener('keydown', (e)=>{
+  if (e.code === 'KeyR'){ reseed(); }
+  if (e.code === 'Space'){ e.preventDefault(); nextLine(); }
+});
+
+function reseed(){
+  _s = (SEED ^ (Date.now()&0xffffffff)) >>> 0;
+  S.rot = 0; S.rotVel = 0; S.press = 0; S.pressRaw = 0;
+  S.passages = 0; S.pressure = 0; S.throughput = 0;
+  S.phase = 'huddle';
+  verdictEl.textContent = '';
+  bodies.length = 0;
+  for (let i=0;i<Math.floor(MAXB*0.82);i++) bodies.push(makeBody(false));
+  drawPlate();
+  tctx.clearRect(0,0,W,H);
+  proseEl.textContent = LINES[0];
+}
+
+window.addEventListener('resize', ()=>{ resize(); initTrail(); });
+
+/* ---------- boot ---------- */
+resize();
+initTrail();
+proseEl.textContent = LINES[0];
+document.getElementById('hint').addEventListener('transitionend', ()=>{});
+setTimeout(()=>document.getElementById('hint').classList.add('gone'), 6200);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
