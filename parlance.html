@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Parlance — a threshold you talk through</title>
+<style>
+  :root{
+    --cream:#f8f1e6;
+    --peach:#f6c9ac;
+    --rose:#ecc0c7;
+    --lav:#cdbce6;
+    --mint:#b3e0cc;
+    --bone:#fdfaf3;
+    --ink:#231a2c;
+    --stone:#6b5a72;
+    --shadow:rgba(35,26,44,.16);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    background:
+      radial-gradient(120% 90% at 8% 10%, rgba(246,201,172,.55), transparent 60%),
+      radial-gradient(110% 80% at 92% 18%, rgba(205,188,230,.50), transparent 62%),
+      radial-gradient(120% 100% at 50% 108%, rgba(179,224,204,.48), transparent 66%),
+      radial-gradient(90% 70% at 78% 88%, rgba(236,192,199,.42), transparent 60%),
+      linear-gradient(174deg, #fbf5ec 0%, #f7eef2 46%, #f4f0f6 100%);
+    color:var(--ink);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+  body::before{
+    content:"";position:fixed;inset:0;pointer-events:none;
+    background-image:
+      radial-gradient(rgba(35,26,44,.14) .5px, transparent .51px),
+      radial-gradient(rgba(255,255,255,.5) .5px, transparent .51px);
+    background-size:3px 3px,5px 5px;
+    background-position:0 0,1px 2px;
+    opacity:.30;mix-blend-mode:multiply;
+  }
+  #stage{position:fixed;inset:0;pointer-events:none}
+  .voce{position:absolute;will-change:transform,opacity,filter;border-radius:50% 50% 46% 54%/54% 46% 54% 46%}
+  .bubble{
+    position:absolute;
+    display:grid;place-items:center;
+    border-radius:50%;
+    background:radial-gradient(circle at 34% 30%, rgba(255,255,255,.95), rgba(255,255,255,.30) 46%, rgba(255,255,255,0) 72%);
+    box-shadow:inset 0 0 22px rgba(255,255,255,.7), 0 6px 20px rgba(35,26,44,.05);
+    text-align:center;
+    font-style:italic;
+    letter-spacing:.01em;
+    color:var(--ink);
+    opacity:0;
+    will-change:transform,opacity;
+    padding:0 6%;
+    line-height:1.24;
+    text-shadow:0 1px 0 rgba(255,255,255,.75);
+  }
+  #hud{
+    position:fixed;inset:0;pointer-events:none;
+    display:flex;flex-direction:column;justify-content:space-between;
+    padding:clamp(18px,3.2vmin,38px) clamp(20px,3.6vmin,46px);
+  }
+  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:24px}
+  .title{
+    font-size:clamp(13px,1.5vmin,17px);
+    letter-spacing:.42em;
+    text-transform:uppercase;
+    font-style:normal;
+    color:var(--stone);
+  }
+  .title b{font-weight:600;color:var(--ink);letter-spacing:.34em}
+  .gauge{text-align:right;font-size:clamp(10px,1.15vmin,13px);color:var(--stone);letter-spacing:.24em;text-transform:uppercase}
+  .gauge .num{display:block;font-size:clamp(22px,4.2vmin,44px);letter-spacing:.02em;color:var(--ink);font-style:italic;text-transform:none;margin-top:.12em}
+  .gauge .num small{font-size:.42em;letter-spacing:.2em;text-transform:uppercase;color:var(--stone);margin-left:.5em}
+  .bar{margin-top:.55em;width:clamp(110px,16vmin,190px);height:2px;background:rgba(35,26,44,.12);position:relative;margin-left:auto}
+  .bar i{position:absolute;left:0;top:0;bottom:0;width:0%;background:var(--ink);opacity:.75}
+  .bottom{display:flex;justify-content:space-between;align-items:flex-end;gap:28px}
+  .line{
+    max-width:34ch;font-size:clamp(13px,1.55vmin,17px);line-height:1.5;
+    font-style:italic;color:var(--stone);transition:opacity .9s ease;
+  }
+  .hint{
+    font-size:clamp(10px,1.1vmin,12px);letter-spacing:.3em;text-transform:uppercase;
+    color:var(--stone);opacity:.72;text-align:right;font-style:normal;line-height:1.8;
+  }
+  .hint em{font-style:normal;text-transform:none;letter-spacing:.06em}
+  #gate{
+    position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+    text-align:center;pointer-events:none;
+    transition:opacity 1.1s ease, filter 1.1s ease;
+  }
+  #gate .word{
+    font-size:clamp(26px,6.4vmin,74px);
+    font-style:italic;letter-spacing:.02em;
+    color:var(--ink);
+    opacity:.92;
+    text-shadow:0 2px 0 rgba(255,255,255,.5);
+  }
+  #gate .sub{
+    margin-top:1.1em;font-size:clamp(10px,1.15vmin,13px);
+    letter-spacing:.34em;text-transform:uppercase;color:var(--stone);
+  }
+  #gate.gone{opacity:0;filter:blur(9px)}
+  .ring{
+    position:absolute;border-radius:50%;
+    border:1px solid rgba(35,26,44,.09);
+    pointer-events:none;
+  }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="gate">
+  <div class="word">speak plainly</div>
+  <div class="sub">click once · then talk</div>
+</div>
+
+<div id="hud">
+  <div class="top">
+    <div class="title"><b>Parlance</b></div>
+    <div class="gauge">
+      <span>parlance</span>
+      <span class="num" id="plv">0.0<small>plain</small></span>
+      <div class="bar"><i id="plbar"></i></div>
+    </div>
+  </div>
+  <div class="bottom">
+    <div class="line" id="line">Nothing said yet. The room is holding its breath on your behalf.</div>
+    <div class="hint">hold a key · hold a click<br><em>R</em> clears the room</div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- setup ---------- */
+const stage = document.getElementById('stage');
+const gate  = document.getElementById('gate');
+const lineEl= document.getElementById('line');
+const plvEl = document.getElementById('plv');
+const plbar = document.getElementById('plbar');
+
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const PAL = {
+  cream:'#f8f1e6', peach:'#f6c9ac', rose:'#ecc0c7',
+  lav:'#cdbce6', mint:'#b3e0cc', bone:'#fdfaf3'
+};
+const HUE = [
+  [246,201,172], // peach
+  [236,192,199], // rose
+  [205,188,230], // lavender
+  [179,224,204], // mint
+  [248,241,230]  // cream
+];
+
+const W = () => innerWidth;
+const H = () => innerHeight;
+
+/* ---------- vocabularies ----------
+   each cluster = register whose words only exist between other registers */
+const CLUST = [
+  { min:0.42, win:0.52, words:'almost nearly soon presently shortly', short:'nearly' },
+  { min:0.58, win:0.68, words:'soon then shortly before long',          short:'soon' },
+  { min:0.72, win:0.82, words:'between midway halfway bent across',     short:'between' },
+  { min:0.86, win:0.95, words:'perhaps maybe seem suppose wonder',      short:'perhaps' }
+];
+const NEG = ['not','no','none','never','nor','cannot','without','hardly','barely','unless'];
+
+/* four root frames, suffix is chosen by parlance */
+const ROOTS = [
+  { stem:'the door is',        plain:'shut',   soft:'shutting',  hard:'shut'  },
+  { stem:'the room keeps',     plain:'quiet',  soft:'hushing',   hard:'still' },
+  { stem:'each one of us is',  plain:'waiting',soft:'waiting',   hard:'stood' },
+  { stem:'i am only',          plain:'here',   soft:'becoming',  hard:'gone'  },
+  { stem:'the light has',      plain:'stopped',soft:'slipping',  hard:'failed'}
+];
+const EXISTING = ['threshold','door','doorway','edge','line','verge','margin','brink','crease','seam','step','pane'];
+
+/* ---------- state ---------- */
+const S = {
+  voice: 0.0,          // 0 pure, 1 fully conditional
+  vTarget: 0.0,
+  held: false,
+  heldKind: null,
+  lastTap: 0,
+  tapGap: 700,
+  lines: [],
+  li: 0,
+  started: false,
+  resolve: false,
+  t0: performance.now(),
+  bubbles: [],
+  blobs: [],
+  plainMarks: 0,
+  spoken: 0
+};
+
+/* ---------- helpers ---------- */
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[(Math.random() * a.length) | 0];
+const ease = t => t < .5 ? 2*t*t : -1 + (4 - 2*t) * t;
+const clamp = (v,a,b) => v<a?a:v>b?b:v;
+
+/* ---------- background voices: soft DOM blobs that drift & thicken --- */
+const BLOB_N = reduce ? 14 : 26;
+for (let i = 0; i < BLOB_N; i++) {
+  const d = document.createElement('div');
+  d.className = 'voce';
+  const sz = rand(180, 560);
+  d.style.width = sz + 'px';
+  d.style.height = sz * rand(.7, 1.15) + 'px';
+  const c = HUE[(Math.random()*HUE.length)|0];
+  d.style.background = `radial-gradient(circle at 42% 40%, rgba(${c[0]},${c[1]},${c[2]},.55), rgba(${c[0]},${c[1]},${c[2]},0) 68%)`;
+  const b = { el:d, x:rand(-0.15,1.15)*W(), y:rand(-0.1,1.1)*H(),
+              vx:rand(-.09,.09), vy:rand(-.06,.06),
+              ph:rand(0,6.28), sz };
+  d.style.transform = `translate3d(${b.x}px,${b.y}px,0)`;
+  stage.appendChild(d);
+  S.blobs.push(b);
+}
+
+/* two faint rings that mark the centre, fading as you speak */
+const ringA = document.createElement('div');
+ringA.className = 'ring';
+const ringB = document.createElement('div');
+ringB.className = 'ring';
+stage.appendChild(ringA); stage.appendChild(ringB);
+
+/* ---------- text generation ---------- */
+function conditionalGap() {
+  // a gap can only be named while the parlance number is high: the word
+  // itself is chosen from the cluster whose window contains it
+  let c = CLUST[0];
+  for (const k of CLUST) if (S.voice >= k.min) c = k;
+  const spread = 1 - Math.abs(S.voice - c.win) * 2.2;
+  if (S.voice < CLUST[0].min || spread < 0.18) return null;
+  const w = c.words.split(' ');
+  // a word that exists only between two others: sometimes halve and join
+  if (Math.random() < 0.34 && w.length > 2) {
+    const i = 1 + ((Math.random() * (w.length - 2)) | 0);
+    const a = w[i], b = w[i + 1];
+    const cut = 2 + ((Math.random() * (Math.min(a.length, b.length) - 2)) | 0);
+    return a.slice(0, cut) + b.slice(Math.min(cut, b.length - 2));
+  }
+  return pick(w);
+}
+
+function makeLine() {
+  const r = pick(ROOTS);
+  const suffix = S.voice < 0.30 ? r.plain : S.voice < 0.66 ? r.soft : r.hard;
+  const forward = Math.random() < 0.68;
+  let head = r.stem + ' ' + suffix;
+  const gap = conditionalGap();
+
+  if (gap && Math.random() < 0.55) {
+    return forward ? `${head} ${gap} ${pick(EXISTING)}.`
+                   : `${gap} — ${head}.`;
+  }
+  if (S.voice < 0.34) {
+    // the plain register: one thing after another, and a not
+    const n = pick(NEG);
+    return forward ? `${head}, and there is ${n} ${pick(EXISTING)}.`
+                   : `${pick(EXISTING)} is a word; ${head}.`;
+  }
+  if (S.voice < 0.62) {
+    // soft: hedges stacked
+    return forward ? `${head}, i think, ${pick(EXISTING)} or ${pick(EXISTING)}.`
+                   : `it may be that ${head} — ${pick(EXISTING)}, ${pick(EXISTING)}.`;
+  }
+  // hard: declarations that already closed
+  return forward ? `${head}. ${pick(EXISTING)}. ${pick(EXISTING)}. done.`
+                 : `${pick(EXISTING)} and ${pick(EXISTING)} — ${head}, and that is enough.`;
+}
+
+function reseed(n = 14) {
+  S.lines = [];
+  for (let i = 0; i < n; i++) S.lines.push(makeLine());
+  S.lines.push('—— a pause that has not decided —');
+  S.li = 0;
+}
+
+function advance() {
+  if (S.li >= S.lines.length) reseed();
+  lineEl.style.opacity = 0;
+  setTimeout(() => {
+    lineEl.textContent = S.lines[S.li++];
+    lineEl.style.opacity = 1;
+  }, S.started ? 380 : 0);
+}
+
+/* ---------- parlance meter ----------
+   parlance rises while a key/click is held; falls fast when released.
+   it is not a volume: it's how much of your speech is conditional.     */
+function tickMeter(dt) {
+  S.voice += (S.vTarget - S.voice) * Math.min(1, dt * 6.2);
+  plvEl.innerHTML = S.voice.toFixed(2) + `<small>${S.voice < .30 ? 'plain' : S.voice < .66 ? 'hedged' : 'bent'}</small>`;
+  plbar.style.width = (S.voice * 100).toFixed(1) + '%';
+}
+
+/* ---------- bubbles: one utterance, spent on release ---------- */
+function spawnBubble() {
+  const word = conditionalGap() || pick(EXISTING) || 'almost';
+  const b = document.createElement('div');
+  b.className = 'bubble';
+  b.textContent = word;
+  const size = Math.max(74, Math.min(W(), H()) * rand(.13, .27));
+  b.style.width = size + 'px';
+  b.style.height = size + 'px';
+  b.style.fontSize = (size * rand(.10, .15)).toFixed(1) + 'px';
+  const c = HUE[(Math.random()*HUE.length)|0];
+  b.style.boxShadow = `inset 0 0 ${size*.22}px rgba(255,255,255,.85), 0 8px 26px rgba(35,26,44,.06), 0 0 ${size*.12}px rgba(${c[0]},${c[1]},${c[2]},.6)`;
+  const x = rand(.18, .82) * W(), y = rand(.20, .78) * H();
+  b.style.left = (x - size/2) + 'px';
+  b.style.top  = (y - size/2) + 'px';
+  stage.appendChild(b);
+
+  const life = rand(2.6, 5.4) * (0.7 + S.voice * 0.9);
+  S.bubbles.push({ el:b, x, y, size, life, t:0, drift: rand(-.35,.35), up: rand(-24,-8) });
+
+  // the word is remembered in the page, not the room
+  S.spoken++;
+  if (S.spoken % 2 === 0) advance();
+}
+
+function release() {
+  if (!S.held) return;
+  S.held = false;
+  S.vTarget = 0;
+  spawnBubble();
+}
+
+/* ---------- input ---------- */
+function begin(kind) {
+  if (!S.started) {
+    S.started = true;
+    gate.classList.add('gone');
+    reseed();
+    advance();
+  }
+  if (S.resolve) return;
+  S.held = true; S.heldKind = kind || 'key';
+  // the longer since the last tap, the more parlance you can gather
+  const now = performance.now();
+  S.tapGap = clamp(now - S.lastTap, 240, 1400);
+  S.lastTap = now;
+  S.vTarget = 1;
+  lineEl.style.color = 'var(--ink)';
+}
+function end() {
+  lineEl.style.color = 'var(--stone)';
+  release();
+}
+
+addEventListener('mousedown', e => { if (e.button === 0) begin('mouse'); });
+addEventListener('mouseup', end);
+addEventListener('touchstart', e => { begin('touch'); }, {passive:true});
+addEventListener('touchend', end, {passive:true});
+addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (e.key === 'r' || e.key === 'R') { S.resolve = false; reseed(); advance(); return; }
+  begin('key');
+});
+addEventListener('keyup', end);
+addEventListener('blur', end);
+addEventListener('resize', () => {
+  ringA.style.left = ringB.style.left = (W()/2) + 'px';
+  ringA.style.top  = ringB.style.top  = (H()/2) + 'px';
+});
+
+/* ---------- render loop ---------- */
+let last = performance.now(), total = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now; total += dt;
+
+  tickMeter(dt);
+
+  // background voices drift, and thicken with parlance
+  for (const b of S.blobs) {
+    b.x += b.vx * dt * 60; b.y += b.vy * dt * 60;
+    if (b.x < -b.sz) b.x = W() + b.sz; if (b.x > W() + b.sz) b.x = -b.sz;
+    if (b.y < -b.sz) b.y = H() + b.sz; if (b.y > H() + b.sz) b.y = -b.sz;
+    const wob = Math.sin(total * 0.5 + b.ph) * 10;
+    b.el.style.transform = `translate3d(${(b.x + wob).toFixed(1)}px,${(b.y + wob*0.6).toFixed(1)}px,0) scale(${(0.92 + S.voice * 0.22).toFixed(3)})`;
+    b.el.style.opacity = (0.26 + S.voice * 0.30).toFixed(3);
+  }
+
+  // centre rings: close in as parlance rises — the room narrows to one voice
+  const r = 1 - S.voice * 0.34;
+  const base = Math.min(W(), H()) * 0.30 * r;
+  ringA.style.width = ringA.style.height = (base * 2) + 'px';
+  ringA.style.left = (W()/2 - base) + 'px';
+  ringA.style.top  = (H()/2 - base) + 'px';
+  ringA.style.opacity = (0.35 + S.voice * 0.35).toFixed(3);
+  const b2 = base * 1.42;
+  ringB.style.width = ringB.style.height = (b2 * 2) + 'px';
+  ringB.style.left = (W()/2 - b2) + 'px';
+  ringB.style.top  = (H()/2 - b2) + 'px';
+  ringB.style.opacity = (0.18 + S.voice * 0.14).toFixed(3);
+
+  // bubbles: hold, then either settle or evaporate depending on parlance
+  for (let i = S.bubbles.length - 1; i >= 0; i--) {
+    const bb = S.bubbles[i]; bb.t += dt;
+    const k = bb.t / bb.life;
+    const grow = 1 + k * (0.10 + S.voice * 0.22);
+    const fadeIn = Math.min(1, k * 5);
+    const fadeOut = k > 0.55 ? 1 - (k - 0.55) / 0.45 : 1;
+    bb.el.style.opacity = (fadeIn * fadeOut * (0.72 + S.voice * 0.22)).toFixed(3);
+    bb.el.style.transform =
+      `translate3d(${(Math.sin(bb.t*0.7 + bb.drift*4) * 6).toFixed(1)}px,${(bb.up*bb.t*0.35).toFixed(1)}px,0) ` +
+      `scale(${grow.toFixed(3)}) rotate(${(bb.drift * 4 * k).toFixed(2)}deg)`;
+    if (k >= 1) { bb.el.remove(); S.bubbles.splice(i,1); }
+  }
+  // keep the room from drowning
+  while (S.bubbles.length > 16) S.bubbles.shift().el.remove();
+
+  requestAnimationFrame(frame);
+}
+ringA.style.left = ringB.style.left = (W()/2) + 'px';
+ringA.style.top  = ringB.style.top  = (H()/2) + 'px';
+requestAnimationFrame(frame);
+
+/* idle: even untouched, the room says something small every ~9s */
+setInterval(() => {
+  if (!S.started || S.held) return;
+  if (Math.random() < 0.55) advance();
+}, 9000);
+
+})();
+</script>
+</body>
+</html>
