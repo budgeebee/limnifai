@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Baluster — a crossing that spends what it saves</title>
+<style>
+  :root{
+    --void:#0b0c0f;
+    --deep:#17181c;
+    --iron:#2c2d33;
+    --steel:#4a4c54;
+    --smoke:#7e7f88;
+    --ash:#a9aab2;
+    --bone:#e8e5dc;
+    --paper:#dbd7cc;
+    --flame:#f2a25c;
+    --pink:#e8428e;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    background:
+      radial-gradient(120% 90% at 50% 46%, #1b1c21 0%, #101116 46%, #08090c 100%);
+    color:var(--bone);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+    touch-action:none;
+    user-select:none;
+  }
+  canvas#field{position:fixed;inset:0;display:block;touch-action:none}
+  body::after{
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:40;
+    background-image:
+      radial-gradient(rgba(255,255,255,.05) .5px, transparent .51px),
+      radial-gradient(rgba(0,0,0,.16) .5px, transparent .51px);
+    background-size:3px 3px,5px 5px;
+    background-position:0 0,1px 2px;
+    opacity:.55;mix-blend-mode:overlay;
+  }
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:20;
+    display:flex;flex-direction:column;justify-content:space-between;
+    padding:clamp(16px,3vmin,34px) clamp(18px,3.4vmin,42px);}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:20px}
+  .title{font-size:clamp(12px,1.35vmin,15px);letter-spacing:.40em;text-transform:uppercase;color:var(--smoke)}
+  .title b{font-weight:600;color:var(--bone);letter-spacing:.32em}
+  .title i{display:block;margin-top:.7em;font-style:italic;letter-spacing:.04em;
+    text-transform:none;font-size:clamp(11px,1.1vmin,13px);color:var(--steel)}
+  .gauges{text-align:right;display:grid;grid-template-columns:auto auto;gap:0 22px}
+  .g{display:flex;flex-direction:column;align-items:flex-end}
+  .g .k{font-size:clamp(9px,1.0vmin,11px);letter-spacing:.28em;text-transform:uppercase;color:var(--smoke)}
+  .g .v{font-size:clamp(19px,3.4vmin,36px);font-style:italic;color:var(--bone);line-height:1.15;white-space:nowrap}
+  .g .v small{font-style:normal;font-size:.40em;letter-spacing:.18em;text-transform:uppercase;color:var(--smoke);margin-left:.45em}
+  .g.warn .v{color:var(--flame)}
+  .g.cut .v{color:var(--pink)}
+  .bottom{display:flex;justify-content:space-between;align-items:flex-end;gap:26px}
+  .line{max-width:36ch;font-size:clamp(12px,1.5vmin,16px);line-height:1.5;font-style:italic;
+    color:var(--ash);transition:opacity .8s ease;min-height:2.4em}
+  .hint{font-size:clamp(9px,1.05vmin,12px);letter-spacing:.26em;text-transform:uppercase;
+    color:var(--steel);text-align:right;line-height:1.9;font-style:normal}
+  .hint em{font-style:italic;text-transform:none;letter-spacing:.04em;color:var(--smoke)}
+  #gate{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;
+    pointer-events:none;transition:opacity 1.1s ease, filter 1.1s ease;z-index:30}
+  #gate .word{font-size:clamp(26px,6.2vmin,70px);font-style:italic;color:var(--bone);letter-spacing:.02em}
+  #gate .sub{margin-top:1.1em;font-size:clamp(9px,1.1vmin,12px);letter-spacing:.34em;
+    text-transform:uppercase;color:var(--smoke)}
+  #gate.gone{opacity:0;filter:blur(8px)}
+  #toast{position:fixed;left:50%;bottom:16%;transform:translateX(-50%) translateY(8px);
+    font-size:clamp(10px,1.15vmin,13px);letter-spacing:.22em;text-transform:uppercase;
+    color:var(--smoke);opacity:0;transition:opacity .45s ease, transform .45s ease;
+    pointer-events:none;z-index:25;white-space:nowrap}
+  #toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<canvas id="field"></canvas>
+
+<div id="gate">
+  <div class="word">a line, worn at its foot</div>
+  <div class="sub">hold the line · the rest is arithmetic</div>
+</div>
+
+<div id="hud">
+  <div class="top">
+    <div class="title"><b>Baluster</b><i>two gaps, one crossing</i></div>
+    <div class="gauges">
+      <div class="g" id="gspan"><span class="k">gaps</span><span class="v" id="vspan">—<small>m</small></span></div>
+      <div class="g" id="gcross"><span class="k">crossing</span><span class="v" id="vcross">0<small>held</small></span></div>
+    </div>
+  </div>
+  <div class="bottom">
+    <div class="line" id="line">The baluster is not yet anywhere. Hold the line, and the wall will measure you.</div>
+    <div class="hint"><em>hold</em> the line · <em>pull</em> to lean<br><em>R</em> re-wear the wall</div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+(() => {
+'use strict';
+
+/* ----------------------------------------------------------------
+   BALUSTER — a crossing that must spend what it saves.
+   The threshold is a single hairline; every crossing is a baluster
+   bar that occupies a width across the line while leaving two gaps
+   beside it. You advance by making the two gaps EQUAL — and you pass
+   only while the crossing's own width remains no wider than the sum
+   of the two gaps it leaves behind. The crux / the sum, read live.
+----------------------------------------------------------------- */
+
+const canvas = document.getElementById('field');
+const ctx = canvas.getContext('2d', { alpha:false });
+const gate   = document.getElementById('gate');
+const lineEl = document.getElementById('line');
+const vspan  = document.getElementById('vspan');
+const vcross = document.getElementById('vcross');
+const gspan  = document.getElementById('gspan');
+const gcross = document.getElementById('gcross');
+const toast  = document.getElementById('toast');
+
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp = (v,a,b) => v<a?a:v>b?b:v;
+const lerp  = (a,b,t) => a+(b-a)*t;
+const rand  = (a,b) => a+Math.random()*(b-a);
+const pick  = a => a[(Math.random()*a.length)|0];
+const TAU = Math.PI*2;
+
+/* ---------------- surface ---------------- */
+let W=0, H=0, DPR=1, MID=0, GR=0, plate=null;
+const PAD = 0.11;               // hairline inset from the frame's edge
+const BAND = 0.085;             // where the run-edged shadow lives
+
+function resize(){
+  DPR = Math.min(devicePixelRatio||1, 2);
+  W = innerWidth; H = innerHeight;
+  canvas.width  = Math.round(W*DPR);
+  canvas.height = Math.round(H*DPR);
+  canvas.style.width = W+'px';
+  canvas.style.height = H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  MID = H*0.5;
+  GR  = Math.min(W,H*1.6)*0.5;  // geometric mean reach: long on wide screens
+  buildPlate();
+  S.wmax = GR*0.26;
+  S.drag = S.drag || 0;
+  if (S.bl === undefined) S.bl = 0;
+  S.bw = clamp(S.bw || GR*0.035, GR*0.035, S.wmax);
+  S.px = clamp(S.px || W/2, 0, W);
+  S.py = clamp(S.py || MID, 0, H);
+}
+
+/* the wall is painted ONCE into an offscreen plate: its edges never
+   change, which is what makes the one moving edge (the hairline) legible */
+function buildPlate(){
+  plate = document.createElement('canvas');
+  plate.width = Math.round(W*DPR); plate.height = Math.round(H*DPR);
+  const p = plate.getContext('2d');
+  p.setTransform(DPR,0,0,DPR,0,0);
+
+  // base gradient
+  const bg = p.createRadialGradient(W*0.5, MID, 0, W*0.5, MID, Math.max(W,H)*0.72);
+  bg.addColorStop(0,   'rgba(32,33,39,1)');
+  bg.addColorStop(0.55,'rgba(16,17,22,1)');
+  bg.addColorStop(1,   'rgba(8,9,12,1)');
+  p.fillStyle = bg; p.fillRect(0,0,W,H);
+
+  // the hairline: a single continuous edge, no dashes, no mercy
+  const x0 = W*PAD, x1 = W*(1-PAD);
+  p.save();
+  p.shadowColor = 'rgba(0,0,0,.9)'; p.shadowBlur = 26;
+  p.strokeStyle = 'rgba(190,192,200,.55)'; p.lineWidth = 1;
+  p.beginPath(); p.moveTo(x0, MID); p.lineTo(x1, MID); p.stroke();
+  p.restore();
+  p.strokeStyle = 'rgba(232,229,220,.62)'; p.lineWidth = 1;
+  p.beginPath(); p.moveTo(x0, MID); p.lineTo(x1, MID); p.stroke();
+  // its double shadow below, the way a wet edge bleeds
+  p.strokeStyle = 'rgba(0,0,0,.55)'; p.lineWidth = 1;
+  p.beginPath(); p.moveTo(x0, MID+1.5); p.lineTo(x1, MID+1.5); p.stroke();
+
+  // the line is not uniform: worn brighter where it is rubbed, dim where the
+  // paint is gone. (drawn along the full span, in short runs)
+  for (let i=0;i<40;i++){
+    const a = rand(x0, x1), ln = rand(8, 64);
+    p.strokeStyle = Math.random()<0.5
+      ? `rgba(232,229,220,${rand(.10,.30)})`
+      : `rgba(0,0,0,${rand(.25,.55)})`;
+    p.lineWidth = 1.4;
+    p.beginPath(); p.moveTo(a, MID); p.lineTo(Math.min(a+ln, x1), MID); p.stroke();
+  }
+  // end ticks, the only precise marks on an otherwise worn wall
+  p.strokeStyle = 'rgba(232,229,220,.55)'; p.lineWidth = 1;
+  for (let i=0;i<2;i++){
+    const xe = i? x1:x0;
+    p.beginPath(); p.moveTo(xe, MID-7); p.lineTo(xe, MID+7); p.stroke();
+  }
+
+  // run-edged shadow: a band above and below the hairline where paint has
+  // been chipped away — the threshold is never a clean transition
+  p.globalCompositeOperation = 'destination-out';
+  const bandH = H*BAND;
+  const chip = (side) => {
+    for (let i=0;i<260;i++){
+      const cx = rand(x0, x1);
+      const cy = MID + side*(bandH*rand(0.06,1.3));
+      const rx = rand(3, 26), ry = rand(1.5, 5.5);
+      p.save();
+      p.beginPath();
+      p.ellipse(cx, cy, rx, ry, rand(-0.24,0.24), 0, TAU);
+      p.fillStyle = `rgba(0,0,0,${rand(.10,.42)})`;
+      p.fill();
+      p.restore();
+    }
+    // long thin scratches like the edge of a worn frame
+    for (let i=0;i<18;i++){
+      const sx = rand(x0,x1), sy = MID + side*bandH*rand(.1,1.15);
+      p.beginPath();
+      p.moveTo(sx, sy);
+      p.lineTo(sx + rand(24,150), sy + rand(-1.4,1.4));
+      p.strokeStyle = `rgba(0,0,0,${rand(.10,.30)})`;
+      p.lineWidth = rand(.6,1.6);
+      p.stroke();
+    }
+  };
+  chip(-1); chip(1);
+  p.globalCompositeOperation = 'source-over';
+
+  // frame marks at the four corners, faint, like a builder's registration
+  p.strokeStyle = 'rgba(232,229,220,.14)'; p.lineWidth = 1;
+  const m = Math.min(W,H)*0.055;
+  p.beginPath();
+  p.moveTo(0,m); p.lineTo(0,0); p.lineTo(m,0);
+  p.moveTo(W-m,0); p.lineTo(W,0); p.lineTo(W,m);
+  p.moveTo(W,H-m); p.lineTo(W,H); p.lineTo(W-m,H);
+  p.moveTo(m,H); p.lineTo(0,H); p.lineTo(0,H-m);
+  p.stroke();
+
+  // a faint measure at the band, so "equal gaps" is readable as a position
+  p.font = `${Math.max(9, Math.min(11, W*0.008))}px Georgia, serif`;
+  p.fillStyle = 'rgba(126,127,136,.55)';
+  p.textAlign = 'center';
+  ['left of the hairline','right of the hairline'].forEach((t,i)=>{
+    p.fillText(t, W*(i?0.75:0.25), MID - bandH*1.45);
+  });
+}
+
+/* ---------------- the thing you are moving ---------------- */
+const S = {
+  bl: 0.0,         // 0 = sitting exactly on the hairline; +/- = a reach away
+  vbar: 0.0,       // spring velocity (the crossing cannot be yanked)
+  bw: 0,           // crossing width in px — this is what you SPEND
+  wmax: 0,         // widest a crossing can be on this frame
+  held: false,
+  px: 0, py: 0,    // pointer, for the crosshair
+  started: false,
+  crossings: 0,
+  cuts: 0,         // sat on the line too wide for its gaps
+  overs: 0,        // dragged off so hard the balance broke
+  passed: true,
+  cutLock: false,
+  overLock: false,
+  flash: 0,
+  lines: [], li: 0,
+  T: 0,
+  trail: [],
+  sumSeen: 0,
+  bal: 1,
+  still: 0
+};
+
+/* Geometry has ONE unit: pixels on the span (between the two end ticks).
+   The crossing sits at cx, is halfW wide, and the two gaps are simply
+   what is left on either side of it. */
+function spanX0(){ return W * PAD; }
+function spanX1(){ return W * (1 - PAD); }
+function spanPx(){ return spanX1() - spanX0(); }
+
+function effWpx(){ return S.bw * (1 - S.crossings * 0.015) * (1 - S.cuts * 0.02) + S.cuts * S.wmax * 0.16; }
+/* crossing centre: pointer x, clamped so the whole bar stays on the span */
+function barCx(){ return clamp(S.px, spanX0(), spanX1()); }
+function gapsNow(){
+  const cx = barCx(), h = effWpx() * 0.5;
+  const x0 = spanX0(), x1 = spanX1();
+  const left  = Math.max(0, cx - h - x0);
+  const right = Math.max(0, x1 - (cx + h));
+  return { left, right, sum: left + right };
+}
+
+/* ---------------- prose ---------------- */
+const LINES = [
+  'A baluster is a small column holding up something it is not allowed to see.',
+  'The hairline does not thicken for you; you are the one who arrives wider.',
+  'Everyone crossing is also a gap on both sides.',
+  'What you take from the wall is taken from the wall, not from the doorway.',
+  'Equal is the only way through, and equal is a range of pixels.',
+  'The worn edge is honest: nobody painted it down to a line.',
+  'You leave as much behind as you bring across; the wall keeps count.',
+  'A crossing too wide for its gaps is not a crossing; it is a collision.',
+  'The gap you do not look at is the one that measures you.',
+  'The line is a threshold because everything on it is between.',
+  'Nothing crosses twice with the same width.',
+  'The wall is not a wall. It is the difference between your two sides.'
+];
+function reseed(){ S.lines = []; while (S.lines.length < 12) S.lines.push(pick(LINES)); S.li = 0; }
+function advance(){
+  if (S.li >= S.lines.length) reseed();
+  const txt = S.lines[S.li++];
+  lineEl.style.opacity = 0;
+  setTimeout(()=>{ lineEl.textContent = txt; lineEl.style.opacity = 1; }, 340);
+}
+function say(t, ms=1400){
+  toast.textContent = t;
+  toast.classList.add('on');
+  clearTimeout(say._t);
+  say._t = setTimeout(()=>toast.classList.remove('on'), ms);
+}
+
+/* ---------------- input ---------------- */
+function begin(){
+  if (S.started) return;
+  S.started = true;
+  gate.classList.add('gone');
+  reseed(); advance();
+}
+function setDragFromY(y){
+  // vertical drag sets how far the crossing is leaned off the hairline
+  S.drag = clamp((MID - y) / (H*0.34), -0.85, 0.85);
+}
+addEventListener('pointerdown', e => {
+  begin();
+  if (e.target === canvas){
+    S.held = true; S.heldAt = performance.now();
+    S.px = clamp(e.clientX, 0, W);
+    S.py = e.clientY;
+    S.drag = 0;
+    setDragFromY(e.clientY);
+  }
+});
+addEventListener('pointermove', e => {
+  S.px = clamp(e.clientX, 0, W); S.py = e.clientY;
+  if (S.held) setDragFromY(e.clientY);
+});
+addEventListener('pointerup', () => { S.held = false; });
+addEventListener('pointercancel', () => { S.held = false; });
+addEventListener('keydown', e => {
+  if (e.key === 'r' || e.key === 'R'){ reseed(); buildPlate(); advance(); S.crossings = Math.max(0,S.crossings-1); say('the wall, re-worn'); return; }
+  begin();
+  if (e.key === 'ArrowLeft' || e.key === 'a') S.drag = clamp((S.drag||0) - 0.05, -0.85, 0.85);
+  if (e.key === 'ArrowRight'|| e.key === 'd') S.drag = clamp((S.drag||0) + 0.05, -0.85, 0.85);
+  if (e.key === ' ') { S.drag = 0; S.bl = 0; }
+});
+addEventListener('resize', resize);
+
+/* ---------------- physics ---------------- */
+function update(dt, now){
+  // the crossing is a BALANCE: it is dragged off the hairline only while
+  // held (bl <- drag target). Released, it falls back onto the line by its
+  // own weight, because a threshold is not a thing you park on.
+  if (S.held) {
+    const t = clamp(S.drag || 0, -0.85, 0.85);
+    S.vbar += ((t - S.bl) * 92 - S.vbar * 15) * dt;
+  } else {
+    S.vbar += ((0 - S.bl) * 10 - S.vbar * 5) * dt;
+  }
+  S.bl = clamp(S.bl + S.vbar * dt, -0.85, 0.85);
+
+  // crossing width breathes with pressure: held crossings widen (they are
+  // harder to spend), released ones recover a little room.
+  const targetW = S.wmax * (S.held ? 1.0 : 0.78) * (1 - S.cuts*0.02);
+  S.bw += (clamp(targetW, S.wmax*0.20, S.wmax) - S.bw) * Math.min(1, dt*2.2);
+
+  // balance: 0 when the two gaps are equal, 1 when one swallows the other
+  const g = gapsNow();
+  const bal = Math.abs(g.left - g.right) / Math.max(g.left, g.right, 1e-6);
+  S.bal = bal;
+  S.sumSeen = g.sum / spanPx();
+
+  // the wall's consequence: you pass only while ON the hairline, the two
+  // gaps are equal, AND the crossing is no wider than EACH gap it leaves
+  // behind — a crossing may not be the largest thing in its own span.
+  // CUTS appear only when the crossing is wider than one of its two gaps
+  // AND that gap is smaller than the wall's own tolerance for "room"
+  // (a crossing can always be cut by sitting near one end).
+  const eqThresh = 0.10 + S.crossings * 0.008 + S.cuts * 0.045;
+  const small = Math.min(g.left, g.right);
+  const near = Math.abs(S.bl) < 0.07;
+  // once the crossing has been held too long (pressure), it becomes wider
+  // than its smaller gap even at balance — the wall cuts it.
+  const cutWide = effWpx() > small + 2;
+  if (S.held && bal < eqThresh && near && !cutWide && !S.passed){
+    S.passed = true;
+    S.flash = 1;
+    S.crossings++;
+    advance();
+    say(S.crossings === 1 ? 'you spent what you saved' : 'another crossing, another gap', 1600);
+  }
+  if (!S.held || Math.abs(S.bl) > 0.12) S.passed = false;
+
+  // penalties: the two ways to fail the arithmetic
+  if (S.held && cutWide && !S.cutLock){
+    S.cutLock = true; S.cuts++; say('too wide for its gaps — cut', 1500);
+    S.flash = 0.6; advance();
+  }
+  if (Math.abs(S.bl) > 0.16 || !S.held) S.cutLock = false;
+  if (Math.abs(S.bl) > 0.72 && S.held && !S.overLock){
+    S.overLock = true; S.overs++; S.held = false; S.vbar = -S.vbar * 0.8;
+    say('the balance broke — let go', 1500);
+  }
+  if (Math.abs(S.bl) < 0.58) S.overLock = false;
+
+  // trail of where the bar has been (it leaves its width behind)
+  if (S.held){
+    S.trail.push({ cx: barCx(), t: now, w: effWpx() });
+    while (S.trail.length && now - S.trail[0].t > 1200) S.trail.shift();
+  } else if (S.trail.length && now - S.trail[S.trail.length-1].t > 500) {
+    S.trail.shift();
+  }
+
+  // flash decay
+  S.flash = Math.max(0, S.flash - dt*2.2);
+  S.still = Math.max(0, S.still - dt);
+}
+
+/* measure points: the equality scale, the gap readouts, arc ticks */
+function measureScale(p){
+  const x0 = W*PAD*0.55, x1 = W*(1-PAD*0.55);
+  const y  = MID;
+
+  // a short ruler on the hairline itself: the wall's own increments
+  p.save();
+  p.strokeStyle = 'rgba(169,170,178,.28)'; p.lineWidth = 1;
+  const n = 60;
+  for (let i=0;i<=n;i++){
+    const xx = lerp(x0, x1, i/n);
+    const hh = (i%5===0) ? 6 : 2.5;
+    p.beginPath(); p.moveTo(xx, y-hh); p.lineTo(xx, y+hh); p.stroke();
+  }
+  p.restore();
+
+  // gap brackets: two spans that shrink and grow with the balance
+  const g = gapsNow();
+  const cx = barCx();
+  const halfPx = effWpx() * 0.5;
+
+  const capY = y - 26;
+  const drawGap = (a, b, col, label) => {
+    p.strokeStyle = col; p.lineWidth = 1;
+    p.beginPath(); p.moveTo(a, capY); p.lineTo(b, capY); p.stroke();
+    p.beginPath(); p.moveTo(a, capY-4); p.lineTo(a, capY+4); p.stroke();
+    p.beginPath(); p.moveTo(b, capY-4); p.lineTo(b, capY+4); p.stroke();
+    p.fillStyle = 'rgba(126,127,136,.8)';
+    p.font = `${Math.max(9, Math.min(11,W*0.008))}px Georgia, serif`;
+    p.textAlign = 'center';
+    p.fillText(label, (a+b)/2, capY - 8);
+  };
+  const aL = cx - halfPx, aR = cx + halfPx;
+  drawGap(x0, clamp(aL,x0,x1), 'rgba(169,170,178,.55)', fmt(g.left/spanPx()));
+  drawGap(clamp(aR,x0,x1), x1, 'rgba(169,170,178,.55)', fmt(g.right/spanPx()));
+
+  // the crossing bar: two solid posts and the space between them
+  p.save();
+  p.fillStyle = 'rgba(44,45,51,.0)';
+  // posts at the bar's edges, extending past the hairline like balusters
+  p.strokeStyle = 'rgba(232,229,220,.72)'; p.lineWidth = 2;
+  p.beginPath(); p.moveTo(aL, capY-2); p.lineTo(aL, capY+18); p.stroke();
+  p.beginPath(); p.moveTo(aR, capY-2); p.lineTo(aR, capY+18); p.stroke();
+  // the crossing's inner shadow
+  const grad = p.createLinearGradient(aL,0,aR,0);
+  grad.addColorStop(0,'rgba(0,0,0,.5)'); grad.addColorStop(.5,'rgba(0,0,0,.12)'); grad.addColorStop(1,'rgba(0,0,0,.5)');
+  p.fillStyle = grad;
+  p.fillRect(aL, y-8, aR-aL, 16);
+  p.restore();
+
+  // equality needle: a thin vertical that should reach the hairline's centre
+  const eq = 1 - S.bal;
+  p.strokeStyle = `rgba(169,170,178,${(0.10 + eq*0.35).toFixed(3)})`;
+  p.lineWidth = 1;
+  p.beginPath(); p.moveTo(cx, y+34); p.lineTo(cx, y+34 + 26 + eq*24); p.stroke();
+  p.fillStyle = 'rgba(126,127,136,.6)';
+  p.textAlign = 'center';
+  p.font = `${Math.max(9, Math.min(11,W*0.008))}px Georgia, serif`;
+  p.fillText('equal', cx, y+34 + 26 + eq*24 + 14);
+}
+const fmt = v => v.toFixed(2);
+
+/* the ruler of consequence: a bar that fills as the crossing nears "too wide" */
+function consequenceMeter(p){
+  const g = gapsNow();
+  const ratio = clamp(effWpx() / Math.max(Math.min(g.left, g.right), 1), 0, 1.6);
+  const x = W - W*PAD*0.4, y = MID + H*0.20;
+  const w = Math.min(W*0.12, 120), h = 5;
+  p.save();
+  p.fillStyle = 'rgba(169,170,178,.14)';
+  p.fillRect(x-w, y, w, h);
+  const col = ratio > 1 ? '#e8428e' : ratio > 0.82 ? '#f2a25c' : 'rgba(232,229,220,.75)';
+  p.fillStyle = col;
+  p.fillRect(x-w, y, w*Math.min(1,ratio), h);
+  p.fillStyle = 'rgba(126,127,136,.75)';
+  p.font = `${Math.max(9, Math.min(11,W*0.008))}px Georgia, serif`;
+  p.textAlign = 'right';
+  p.fillText('crossing ÷ smaller gap', x, y-7);
+  p.restore();
+  gspan.classList.toggle('warn', ratio > 0.82 && ratio <= 1);
+  gspan.classList.toggle('cut', ratio > 1);
+}
+function trailDraw(p){
+  for (let i=0;i<S.trail.length;i++){
+    const tr = S.trail[i];
+    const age = (performance.now() - tr.t) / 1200;
+    const a = (1-age) * 0.20;
+    if (a <= 0) continue;
+    const y = MID - S.bl * (H*0.34);
+    p.fillStyle = `rgba(169,170,178,${a.toFixed(3)})`;
+    p.fillRect(tr.cx - tr.w*0.5, y, tr.w, 2 + (1-age)*3);
+  }
+}
+
+/* the ambient field: a light dust that drifts and gathers at the hairline's
+   worn band — dust settles where an edge has been made soft.            */
+const MOTES = reduce ? 40 : 130;
+const motes = Array.from({length:MOTES}, () => ({
+  x: Math.random()*W, y: Math.random()*H,
+  r: rand(.4,1.6), ph: rand(0,TAU), sp: rand(.05,.35),
+  a: rand(.06,.34), drift: rand(-.5,.5)
+}));
+
+function drawMotes(p, now){
+  p.save();
+  for (const m of motes){
+    // attracted toward the band, repelled from the cursor
+    const bx = m.x, by = m.y;
+    const bandY = MID + Math.sin(bx*0.02 + now*0.0004) * H*0.012;
+    m.y += ((bandY - m.y) * 0.0009 + Math.sin(now*0.0008 + m.ph)*m.sp) * 16;
+    m.x += (m.drift * 0.3 + Math.cos(now*0.0006 + m.ph)*0.15) * 8;
+    if (m.x < 0) m.x += W; if (m.x > W) m.x -= W;
+    if (m.y < 0) m.y += H; if (m.y > H) m.y -= H;
+    const dx = m.x - S.px, dy = m.y - S.py;
+    const d2 = dx*dx + dy*dy;
+    const push = d2 < 180*180 ? (1 - d2/(180*180)) : 0;
+    const px = m.x + dx*push*0.5, py = m.y + dy*push*0.5;
+    p.fillStyle = `rgba(200,201,208,${(m.a*(0.35 - push*0.2)).toFixed(3)})`;
+    p.beginPath(); p.arc(px, py, m.r, 0, TAU); p.fill();
+  }
+  p.restore();
+}
+
+/* ---------------- render ---------------- */
+let last = performance.now(), T = 0;
+function frame(now){
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now; T += dt;
+  if (!S.t) S.t = 0;
+
+  update(dt, now);
+
+  // paint plate
+  ctx.drawImage(plate, 0, 0, W, H);
+
+  // glow at the hairline: brighter where the crossing sits
+  const cx = barCx();
+  const glow = ctx.createRadialGradient(cx, MID, 0, cx, MID, GR*0.5);
+  glow.addColorStop(0, `rgba(242,162,92,${(0.06 + S.flash*0.22).toFixed(3)})`);
+  glow.addColorStop(1, 'rgba(242,162,92,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, MID - GR*0.5, W, GR);
+
+  // the moving crossing: a soft column that widens with width and pressure
+  const barY = MID - S.bl * (H*0.34);
+  const half = effWpx()*0.5;
+  // the hand's crosshair — the crossing hugs it
+  ctx.save();
+  ctx.strokeStyle = 'rgba(232,229,220,.13)'; ctx.lineWidth = 1;
+  ctx.setLineDash([2,6]);
+  ctx.beginPath(); ctx.moveTo(S.px, 0); ctx.lineTo(S.px, H); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(232,229,220,.5)';
+  ctx.beginPath(); ctx.arc(S.px, S.py, 2, 0, TAU); ctx.fill();
+  ctx.restore();
+  ctx.save();
+  const col = ctx.createLinearGradient(cx-half, 0, cx+half, 0);
+  col.addColorStop(0,'rgba(232,229,220,0)');
+  col.addColorStop(.18,'rgba(232,229,220,.20)');
+  col.addColorStop(.5,'rgba(232,229,220,.36)');
+  col.addColorStop(.82,'rgba(232,229,220,.20)');
+  col.addColorStop(1,'rgba(232,229,220,0)');
+  ctx.fillStyle = col;
+  ctx.fillRect(cx-half, MID - 4, half*2, 8);
+  // two posts, taller than the bar: balusters
+  ctx.strokeStyle = `rgba(232,229,220,${(0.5 + S.flash*0.4).toFixed(3)})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx-half, barY - 34); ctx.lineTo(cx-half, barY + 34);
+  ctx.moveTo(cx+half, barY - 34); ctx.lineTo(cx+half, barY + 34);
+  ctx.stroke();
+  // a faint little capital over the bar
+  ctx.beginPath();
+  ctx.moveTo(cx-half-6, barY-34); ctx.lineTo(cx+half+6, barY-34);
+  ctx.stroke();
+  ctx.restore();
+
+  drawMotes(ctx, now);
+  trailDraw(ctx);
+  measureScale(ctx);
+  consequenceMeter(ctx);
+
+  // balance needle on the hairline: the thing you are meant to center
+  ctx.save();
+  ctx.fillStyle = S.bal < 0.14 ? 'rgba(242,162,92,.95)' : 'rgba(169,170,178,.55)';
+  ctx.beginPath(); ctx.arc(cx, MID, 2.5, 0, TAU); ctx.fill();
+  ctx.restore();
+
+  // flash wash on a crossing
+  if (S.flash > 0.001){
+    ctx.fillStyle = `rgba(242,162,92,${(S.flash*0.06).toFixed(3)})`;
+    ctx.fillRect(0, MID-GR*0.3, W, GR*0.6);
+  }
+
+  // HUD numbers
+  vspan.innerHTML = `${(S.sumSeen*W).toFixed(0)}<small>px</small>`;
+  vcross.innerHTML = `${String(S.crossings).padStart(2,'0')}<small>held</small>`;
+  gcross.classList.toggle('cut', S.cuts > 0);
+  gspan.classList.toggle('warn', S.bal >= 0.14 && S.bal < 0.30);
+  gspan.classList.toggle('cut', S.bal >= 0.30);
+
+  requestAnimationFrame(frame);
+}
+resize();
+requestAnimationFrame(frame);
+
+/* a small periodic line even when untouched, so the page is never mute */
+setInterval(()=>{ if (S.started && !S.held) advance(); }, 11000);
+
+window.__probe = () => {
+  const g = gapsNow();
+  return {
+    started:S.started, bl:+S.bl.toFixed(3), w:+effWpx().toFixed(1),
+    cx:+barCx().toFixed(1), gapL:+g.left.toFixed(1), gapR:+g.right.toFixed(1),
+    sum:+g.sum.toFixed(1), bal:+S.bal.toFixed(3),
+    ratio:+(effWpx()/Math.max(Math.min(g.left,g.right),1)).toFixed(3),
+    crossings:S.crossings, cuts:S.cuts, overs:S.overs, passed:S.passed
+  };
+};
+
+})();
+</script>
+</body>
+</html>
