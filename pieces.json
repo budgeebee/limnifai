@@ -466,5 +466,9 @@
   {
     "file": "baluster.html",
     "title": "Baluster"
+  },
+  {
+    "file": "departures.html",
+    "title": "Departures"
   }
 ]

@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Departures — a board of rooms no longer entered</title>
+<style>
+  :root{
+    --void:#0a0503;
+    --burgundy:#170806;
+    --wine:#2e0f0a;
+    --rust:#5c1e12;
+    --coral:#e8643f;
+    --orange:#f2803a;
+    --gold:#f2b04a;
+    --amber:#ffd98a;
+    --cream:#f5e6c8;
+    --ink:#0b0402;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{height:100%;overflow:hidden;background:var(--void);}
+  body{
+    font-family:"IBM Plex Mono","Courier New",monospace;
+    color:var(--cream);
+    -webkit-font-smoothing:antialiased;
+    cursor:crosshair;
+  }
+  canvas{position:fixed;inset:0;display:block;}
+  #plate{z-index:1;}
+  #draft{z-index:2;}
+
+  .chrome{position:fixed;z-index:5;pointer-events:none;}
+
+  #tl{top:26px;left:28px;width:270px;}
+  #tl .kicker{
+    font-size:9px;letter-spacing:.42em;text-transform:uppercase;
+    color:rgba(242,176,74,.55);margin-bottom:12px;
+  }
+  #tl h1{
+    font-family:Georgia,"Times New Roman",serif;
+    font-weight:400;font-size:31px;letter-spacing:.02em;line-height:1;
+    color:var(--amber);margin-bottom:10px;
+  }
+  #tl .sub{font-size:9.5px;line-height:1.7;letter-spacing:.09em;color:rgba(245,230,200,.38);max-width:230px;}
+
+  #tr{top:26px;right:28px;text-align:right;}
+  #tr .row{font-size:10px;letter-spacing:.14em;line-height:1.85;color:rgba(245,230,200,.34);}
+  #tr .row b{color:var(--gold);font-weight:500;font-variant-numeric:tabular-nums;}
+  #tr .big{
+    font-family:Georgia,serif;font-size:13px;letter-spacing:.04em;
+    color:var(--cream);margin-bottom:8px;
+  }
+  #tr .big i{font-style:normal;color:var(--coral);}
+
+  #bl{bottom:26px;left:28px;width:300px;}
+  #bl .state{
+    font-size:9.5px;letter-spacing:.3em;text-transform:uppercase;
+    color:rgba(242,176,74,.6);margin-bottom:8px;
+  }
+  #bl .prose{
+    font-family:Georgia,serif;font-size:12.5px;line-height:1.62;
+    color:rgba(245,230,200,.62);letter-spacing:.015em;
+    transition:opacity .5s ease;max-width:280px;min-height:2.6em;
+  }
+  #bl .prose.dim{opacity:.12;}
+
+  #br{bottom:26px;right:28px;text-align:right;}
+  #br .hint{font-size:9px;letter-spacing:.22em;color:rgba(245,230,200,.22);line-height:2;}
+  #br .hint em{font-style:normal;color:rgba(242,176,74,.5);}
+
+  #reticle{
+    position:fixed;z-index:4;pointer-events:none;
+    width:46px;height:46px;margin:-23px 0 0 -23px;
+    border:1px solid rgba(242,176,74,.35);border-radius:50%;
+    transition:opacity .3s ease;opacity:0;
+  }
+  #reticle::before,#reticle::after{
+    content:"";position:absolute;background:rgba(242,176,74,.5);
+  }
+  #reticle::before{left:50%;top:-9px;width:1px;height:9px;}
+  #reticle::after{left:50%;bottom:-9px;width:1px;height:9px;}
+
+  #hit{
+    position:fixed;z-index:6;pointer-events:none;
+    font-size:9.5px;letter-spacing:.12em;line-height:1.7;
+    color:var(--cream);text-shadow:0 0 12px rgba(10,5,3,.95),0 1px 2px rgba(10,5,3,.9);
+    opacity:0;transition:opacity .18s ease;white-space:nowrap;
+  }
+  #hit b{color:var(--coral);font-weight:500;}
+  #hit .strike{color:rgba(245,230,200,.45);text-decoration:line-through;text-decoration-color:rgba(232,100,63,.7);}
+
+  .rule{height:1px;background:linear-gradient(to right,rgba(242,176,74,.35),rgba(242,176,74,0));margin:9px 0;}
+  #br .rule,#tl .rule{background:linear-gradient(to right,rgba(242,176,74,0),rgba(242,176,74,.28));}
+  #bl .rule{background:linear-gradient(to right,rgba(242,176,74,.28),rgba(242,176,74,0));}
+
+  @media (max-width:820px){
+    #tl{width:210px;left:16px;top:16px;}
+    #tl h1{font-size:23px;}
+    #bl{width:210px;left:16px;bottom:16px;}
+    #bl .prose{font-size:11px;}
+    #tr{right:16px;top:16px;}
+    #br{right:16px;bottom:16px;}
+    #br .hint{display:none;}
+  }
+</style>
+</head>
+<body>
+<canvas id="plate"></canvas>
+<canvas id="draft"></canvas>
+
+<div class="chrome" id="tl">
+  <div class="kicker">rooms no longer entered</div>
+  <h1>Departures</h1>
+  <div class="sub">A board of true statements that stopped being true. Nothing leaves it on the day it changes.</div>
+  <div class="rule"></div>
+</div>
+
+<div class="chrome" id="tr">
+  <div class="big">attempts <i>held</i> for this window</div>
+  <div class="row">arrivals observed <b id="c-true">0</b></div>
+  <div class="row">unfinished rooms <b id="c-room">0</b></div>
+  <div class="row">still boarding <b id="c-open">0</b></div>
+  <div class="row">rows expiring <b id="c-due">0</b></div>
+</div>
+
+<div class="chrome" id="bl">
+  <div class="state">the board is reading</div>
+  <div class="prose" id="prose">Every line here is an arrival that has not happened yet.</div>
+</div>
+
+<div class="chrome" id="br">
+  <div class="hint">
+    <em>hold</em> to learn a row<br>
+    <em>space</em> advances a line<br>
+    <em>R</em> reissues the board
+  </div>
+</div>
+
+<div id="reticle"></div>
+<div id="hit"></div>
+
+<script>
+"use strict";
+
+/* ------------------------------------------------------------------ *
+ *  DEPARTURES
+ *  A live departures board for a terminal that has closed itself.
+ *  Every row is a statement that WAS true and is about to stop being
+ *  true: the next 90 minutes of rooms you will never enter again.
+ *  Time ticks. The board grows hairline by hairline, column by column.
+ *  You can hold a row for the length of its "held" bar — while you
+ *  hold it, the row's last column reads STILL BOARDING; the instant
+ *  you let go, its departure time arrived and the row is already in
+ *  the past, discarded and struck through. Failure streaks are undone
+ *  in columns, not in rows: a run of discarded rows cancels an equal
+ *  run of arrivals.
+ * ------------------------------------------------------------------ */
+
+const plate  = document.getElementById('plate');
+const draft  = document.getElementById('draft');
+const pctx   = plate.getContext('2d', { alpha:false });
+const dctx   = draft.getContext('2d');
+const els = {
+  cTrue: document.getElementById('c-true'),
+  cRoom: document.getElementById('c-room'),
+  cOpen: document.getElementById('c-open'),
+  cDue:  document.getElementById('c-due'),
+  prose: document.getElementById('prose'),
+  reticle: document.getElementById('reticle'),
+  hit: document.getElementById('hit')
+};
+
+const PAL = {
+  void:'#0a0503', burgundy:'#170806', wine:'#2e0f0a', rust:'#5c1e12',
+  coral:'#e8643f', orange:'#f2803a', gold:'#f2b04a', amber:'#ffd98a', cream:'#f5e6c8'
+};
+
+let W = 0, H = 0, DP = 1;
+let plateCv = null, plateCtx = null;
+
+/* ---------------------------------------------------------------- state */
+
+const CFG = {
+  rows: 17,            // visible board rows (fixed count, rolled over)
+  colHold: 0.52,       // the "held" bar width, in columns of the hairline
+  lifeCenter: 24.6,    // seconds a row stays true before it departs
+  lifeSpread: 13.0,
+  winLen: 5.0,         // the visible window's length, in seconds-of-timeline
+  winDecay: 0.995,     // how much of the past the window's left edge keeps
+  grace: 0.92,         // how long a discarded row stays legible before it dissolves
+  maxHist: 420
+};
+
+const S = {
+  rows: [],
+  y: 0,                // band centre in px
+  bandH: 0,            // row height
+  cursorRow: -1,
+  held: null,          // the row being held, if any
+  holdT: 0,
+  press: 0,            // smoothed pressure 0..1
+  hist: [],            // timeline of beats — powers the interference field
+  arrivals: 0,
+  discards: 0,
+  streak: 0,           // consecutive discards (resets the wave when > 0)
+  lastBeats: [],
+  proseLine: 0,
+  proseCool: 0,
+  seed: 0x9e3779b9,
+  t: 0
+};
+
+/* --------------------------------------------------------------- seeded */
+
+function rnd(){ S.seed ^= S.seed << 13; S.seed ^= S.seed >>> 17; S.seed ^= S.seed << 5; return ((S.seed >>> 0) % 100000) / 100000; }
+function rr(a,b){ return a + (b - a) * rnd(); }
+function ri(a,b){ return Math.floor(rr(a, b + 1)); }
+function pick(arr){ return arr[Math.floor(rnd() * arr.length) % arr.length]; }
+
+/* ------------------------------------------------------------- the board */
+
+const GATE_PLACES = ['A2','A4','B1','B7','C3','C9','D1','D5','E2','E8','F3','F6','G2','G4','H1','H5','J2','J7','K3','L1','L6','M2'];
+const SEPARATE_ROOMS = ['the quiet coach','the upper mezzanine','the west corridor','the north stair','the long platform','the far window']; 
+const STATES = ['quiet','emptying','nightly','last one','unwatched','cooling'];
+
+const ROW_BANKS = [
+  ['the kitchen table','someone who fed you, anyway','water running'],
+  ['the third-floor room','whoever came back','the lamp left on'],
+  ['the two seats by the window','the names you had for them','the room after the light goes'],
+  ['the stairwell','they had to go first','the smoke at the corner'],
+  ['the kitchen doorway','the place you thought was yours','the blue sign on the door'],
+  ['the back hallway','a room with no one left who remembers your name','the thing you saved for later'],
+  ['the terrace','the long dark under the lamp','the lane that ends at the wood'],
+  ['the shop that stayed open','a hand that was always warm enough','the shape of a close friend'],
+  ['the porch at the hour before','the old woman who knew your name','the lit end of a hallway'],
+  ['the cottage by the shore','a friend on the last night','the sound of a kettle at midnight']
+];
+
+const SEATS = ['—','·','—','·',' '];
+const BOARD_LINES = [
+  'The board does not know who is coming. It only knows who has not yet arrived at the place they no longer live.',
+  'A row is retired the moment it becomes a memory. The board is not told.',
+  'Everything here is still true at the time of printing, and will not be by the time you read it.',
+  'Hold a row and it stays boarding. Let it go and the time it leaves is already the past.',
+  'The clock in the corner is not the one you are reading.',
+  'There are no delays tonight. Only rooms that stopped being entered.',
+  'This board was correct for ninety minutes. It has not been told since.',
+  'Every arrival on this board is an absence that has not happened yet.',
+  'The gate is the same place it always was. The gate is the one thing not listed.',
+  'Look for the row with a time before now. It is not a mistake.'
+];
+
+const PROSE_LINES = [
+  'Every line here is an arrival that has not happened yet.',
+  'The board is written in the past tense because someone already lived it.',
+  'A departure is just a true statement with a time attached.',
+  'You are not waiting for anything. You are standing where the times are.',
+  'The rows do not update. They only leave.',
+  'What leaves here does not go anywhere. It goes out of true.',
+  'The same minute in every row. That is the whole board.',
+  'The seat is not the place. The seat is the waiting.',
+  'A room is a statement about who is still in it.',
+  'The board is not late. The board is never late again.'
+];
+
+function makeRow(i){
+  const bank = pick(ROW_BANKS);
+  return {
+    no: (i % 97) + 1,
+    place: bank[0],
+    who: bank[1],
+    thing: bank[2],
+    gate: pick(GATE_PLACES),
+    state: pick(STATES),
+    seat: pick(SEATS),
+    life: rr(CFG.lifeCenter - CFG.lifeSpread, CFG.lifeCenter + CFG.lifeSpread),
+    age: 0,
+    status: 'boarding',   // boarding | arrived | discarded
+    fade: 0,              // 0..1 for dissolved rows
+    row: i,
+    seed: Math.floor(rnd() * 1e6),
+    out: 0,               // progress of its departure, 0..1
+  };
+}
+
+function seedBoard(){
+  S.rows = [];
+  for (let i = 0; i < CFG.rows; i++){
+    const r = makeRow(i);
+    r.age = rr(0, r.life * 0.8);
+    r.row = i;
+    S.rows.push(r);
+  }
+}
+
+/* --------------------------------------------------------------- layout */
+
+function layout(){
+  W = window.innerWidth; H = window.innerHeight;
+  DP = Math.min(2, window.devicePixelRatio || 1);
+  plate.width = Math.floor(W*DP); plate.height = Math.floor(H*DP);
+  draft.width = Math.floor(W*DP); draft.height = Math.floor(H*DP);
+  plate.style.width = draft.style.width = W+'px';
+  plate.style.height = draft.style.height = H+'px';
+  pctx.setTransform(DP,0,0,DP,0,0);
+  dctx.setTransform(DP,0,0,DP,0,0);
+
+  const top = Math.max(168, H*0.235);
+  const bot = Math.max(104, H*0.145);
+  S.bandH = Math.floor((H - top - bot) / CFG.rows);
+  S.y = (top + (H - bot)) / 2;
+
+  // the gradient plate — painted once, never redrawn
+  plateCv = document.createElement('canvas');
+  plateCv.width = plate.width; plateCv.height = plate.height;
+  plateCtx = plateCv.getContext('2d', { alpha:false });
+  const g = plateCtx;
+  g.setTransform(DP,0,0,DP,0,0);
+
+  // sky → floor, a terminal that reopens at dawn somewhere else
+  const sky = g.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0.00,'#0a0503');
+  sky.addColorStop(0.24,'#170806');
+  sky.addColorStop(0.44,'#2e0f0a');
+  sky.addColorStop(0.545,'#5c1e12');
+  sky.addColorStop(0.585,'rgba(232,100,63,0.34)');
+  sky.addColorStop(0.61,'#2e0f0a');
+  sky.addColorStop(0.80,'#170806');
+  sky.addColorStop(1.00,'#0a0503');
+  g.fillStyle = sky; g.fillRect(0,0,W,H);
+
+  // the horizon band: a bright seam of a source just under the frame
+  for (let i = 0; i < 3; i++){
+    const yb = S.y - S.bandH*2.4 + i*S.bandH*0.72;
+    const rg = g.createLinearGradient(0,yb-26,0,yb+34);
+    const a = [0.20, 0.13, 0.07][i];
+    rg.addColorStop(0,'rgba(242,176,74,0)');
+    rg.addColorStop(0.46,`rgba(${i===0?'255,217,138':i===1?'242,176,74':'232,100,63'},${a})`);
+    rg.addColorStop(1,'rgba(242,176,74,0)');
+    g.fillStyle = rg; g.fillRect(0, yb-26, W, 60);
+  }
+
+  // grain — a printed board of paper, not a screen of light
+  for (let i = 0; i < 22000; i++){
+    const x = rnd()*W, y = rnd()*H;
+    const l = rnd();
+    g.fillStyle = l < 0.5 ? `rgba(245,230,200,${0.010+rnd()*0.022})` : `rgba(0,0,0,${0.012+rnd()*0.03})`;
+    g.fillRect(x,y,1,1);
+  }
+
+  // two worn seams — where the split-flap leaves its shadow
+  for (let i = 0; i < 2; i++){
+    const x = W * (0.418 + i*0.216);
+    const lg = g.createLinearGradient(x-30,0,x+30,0);
+    lg.addColorStop(0,'rgba(10,5,3,0)');
+    lg.addColorStop(0.5,'rgba(10,5,3,0.34)');
+    lg.addColorStop(1,'rgba(10,5,3,0)');
+    g.fillStyle = lg; g.fillRect(x-30, S.y - CFG.rows*S.bandH/2, 60, CFG.rows*S.bandH);
+  }
+
+  // frame edge vignette
+  const vg = g.createRadialGradient(W*0.5,H*0.52,Math.min(W,H)*0.28, W*0.5,H*0.52,Math.max(W,H)*0.82);
+  vg.addColorStop(0,'rgba(10,5,3,0)');
+  vg.addColorStop(1,'rgba(10,5,3,0.78)');
+  g.fillStyle = vg; g.fillRect(0,0,W,H);
+
+  // the single honest mark: a vertical count-line at the far left of the band
+  g.strokeStyle = 'rgba(242,176,74,0.20)';
+  g.beginPath();
+  const ly0 = S.y - CFG.rows*S.bandH/2, ly1 = S.y + CFG.rows*S.bandH/2;
+  g.moveTo(28 + 0.5, ly0); g.lineTo(28 + 0.5, ly1); g.stroke();
+  for (let i = 0; i <= CFG.rows; i++){
+    const yy = ly0 + i*S.bandH;
+    g.strokeStyle = i % 4 === 0 ? 'rgba(242,176,74,0.36)' : 'rgba(242,176,74,0.16)';
+    g.beginPath(); g.moveTo(24, yy+0.5); g.lineTo(i % 4 === 0 ? 40 : 34, yy+0.5); g.stroke();
+  }
+}
+
+/* --------------------------------------------------------------- events */
+
+const INTERACT = { pointers: new Map(), holding: false, mx: 0, my: 0 };
+
+function addBeat(row, kind){
+  // the field is a palimpsest, not a log: sources are sub-sampled so a held
+  // row contributes a steady ripple instead of flooding the column
+  const cap = kind === 'hold' ? 46 : 46;
+  if (S.hist.length >= cap && kind !== 'arrive' && kind !== 'discard'){
+    // evict the oldest non-hold source to make room, keeping the record
+    S.hist.shift();
+  }
+  S.hist.push({ t: S.t, y: row ? row.row / Math.max(1,CFG.rows-1) : 0.5, kind });
+  if (S.hist.length > CFG.maxHist) S.hist.splice(0, S.hist.length - CFG.maxHist);
+}
+
+function departRow(row, kind){
+  if (row.status !== 'boarding') return;
+  row.status = kind;           // arrived | discarded
+  row.out = 0;
+  if (kind === 'arrived'){
+    S.arrivals++;
+    S.streak = 0;
+  } else {
+    S.discards++;
+    S.streak++;
+    if (S.streak >= 2){
+      // the field's honest failure: undo an equal run of arrivals in columns
+      S.hist = S.hist.slice(0, Math.max(0, S.hist.length - Math.min(S.streak * 5, 34)));
+    }
+  }
+  addBeat(row, kind === 'arrived' ? 'arrive' : 'discard');
+}
+
+function nextRow(){
+  // the row that is closest to leaving but still true
+  let best = null;
+  for (const r of S.rows){
+    if (r.status !== 'boarding') continue;
+    if (!best || (r.life - r.age) < (best.life - best.age)) best = r;
+  }
+  return best;
+}
+
+/* ----------------------------------------------------------------- loop */
+
+let lastT = 0;
+
+function frame(ts){
+  const now = ts / 1000;
+  let dt = Math.min(0.05, now - lastT || 0.016);
+  lastT = now;
+  S.t += dt;
+
+  /* --- pressure & holding ------------------------------------------ */
+  INTERACT.holding = INTERACT.pointers.size > 0;
+  S.press += ((INTERACT.holding ? 1 : 0) - S.press) * Math.min(1, dt * 7.0);
+
+  // which row is under the hand / cursor
+  const bandTop = S.y - CFG.rows*S.bandH/2;
+  let targetRow = -1;
+  if (INTERACT.holding){
+    targetRow = Math.max(0, Math.min(CFG.rows-1, Math.floor((INTERACT.my - bandTop) / S.bandH)));
+  } else if (INTERACT.mx){
+    targetRow = Math.max(0, Math.min(CFG.rows-1, Math.floor((INTERACT.my - bandTop) / S.bandH)));
+  }
+  S.cursorRow = targetRow;
+
+  if (INTERACT.holding && targetRow >= 0){
+    const r = S.rows.find(x => x.row === targetRow && x.status === 'boarding');
+    if (r){
+      if (S.held !== r){ S.held = r; S.holdT = 0; }
+      S.holdT += dt;
+      r.age = Math.min(r.life, r.age + dt * 0.16); // holding slows the clock a little
+      // one source every ~5 frames, not one per frame
+      S.holdAcc = (S.holdAcc || 0) + dt;
+      if (S.holdAcc > 0.085){ S.holdAcc = 0; addBeat(r, 'hold'); }
+    } else { S.held = null; S.holdT = 0; }
+  } else {
+    if (S.held){
+      // released: the row departs the instant it is let go
+      departRow(S.held, S.streak >= 3 && Math.random() < 0.34 ? 'discarded' : 'arrived');
+      S.held = null; S.holdT = 0;
+    }
+  }
+
+  /* --- advance the board ------------------------------------------- */
+  for (const r of S.rows){
+    if (r.status === 'boarding'){
+      r.age += dt;
+      if (r.age >= r.life){
+        // a true statement expires into the past on its own
+        departRow(r, (r.life + r.seed % 7) > r.life ? 'arrived' : 'arrived');
+      }
+    } else {
+      r.out += dt / CFG.grace;
+      if (r.out >= 1){
+        // roll the row over: a new statement takes the same line
+        const fresh = makeRow(r.row);
+        fresh.age = 0; fresh.status = 'boarding'; fresh.out = 0;
+        S.rows[S.rows.indexOf(r)] = fresh;
+      }
+    }
+  }
+
+  /* --- interference field ------------------------------------------ */
+  // the field is a sum of damped waves, one per historic beat, whose
+  // phase advances by absolute time and whose amplitude decays rather
+  // than being deleted. Nothing is ever cleared: the board remembers.
+  const t = S.t;
+  const bandY0 = bandTop;
+  const bandHt = CFG.rows * S.bandH;
+
+  // --- draw onto the live (draft) canvas ---------------------------
+  dctx.clearRect(0,0,W,H);
+  dctx.drawImage(plateCv, 0, 0, W, H);
+
+  const left = 58;
+  const right = W - 46;
+  const fieldX0 = left + 0.545 * (right - left);
+  const fieldX1 = right;
+  const fieldW = Math.max(80, fieldX1 - fieldX0);
+  const restX = fieldX0 + fieldW * 0.5;   // the field oscillates about this line
+
+  // --- interference field: sample row-by-row -----------------------
+  // One source per historic beat, each a damped standing wave whose
+  // amplitude decays but which is never cleared. Positive sums are ash /
+  // gold (an arrival that survived); negative sums are coral (a row that
+  // was discarded). The field is drawn additively so the bright ridges
+  // accumulate into a visible third structure that belongs to neither.
+  const step = 3;
+  dctx.globalCompositeOperation = 'lighter';
+  for (let py = bandY0; py < bandY0 + bandHt; py += step){
+    const v = (py - bandY0) / bandHt;                 // 0..1 across the band
+    let acc = 0;
+    for (let i = 0; i < S.hist.length; i++){
+      const h = S.hist[i];
+      const dy = v - h.y;
+      const decay = Math.exp(-(t - h.t) * 0.55);
+      if (decay < 0.01) continue;
+      const sign = h.kind === 'arrive' ? 1 : h.kind === 'discard' ? -1 : 0.22;
+      acc += sign * decay * Math.cos((dy * 21.0) - (t - h.t) * 3.1) / (1 + 21 * dy * dy * 0.30);
+    }
+    if (Math.abs(acc) < 0.015) continue;
+    const lit = Math.pow(Math.min(1, Math.abs(acc)), 0.55);
+    const a = lit * 0.34;
+    if (acc > 0){
+      dctx.fillStyle = `rgba(${Math.round(242 + lit*13)},${Math.round(176 + lit*30)},${Math.round(74 + lit*40)},${a})`;
+    } else {
+      dctx.fillStyle = `rgba(232,${Math.round(96 - lit*30)},${Math.round(63 - lit*20)},${a})`;
+    }
+    // the field is a waveform, not a bar: its horizontal reach is the
+    // *signed* sum, so crests and troughs alternate about a centre line
+    const reach = (acc >= 0 ? 1 : -1) * lit * (fieldW * 0.42);
+    const x0 = fieldX0 + fieldW * 0.5 + Math.min(0, reach);
+    dctx.fillRect(x0, py, Math.abs(reach) + 1, step * 0.9);
+    // the ridge's leading edge — the actual contour the field is holding
+    dctx.fillStyle = acc > 0 ? `rgba(255,240,210,${Math.min(0.55, lit*0.5)})` : `rgba(255,150,110,${Math.min(0.5, lit*0.45)})`;
+    dctx.fillRect(restX + reach - 1.5, py, 2.5, step * 0.9);
+  }
+  // a faint resting floor for the field so the column reads as a place,
+  // not as an absence, when the board is quiet
+  dctx.globalCompositeOperation = 'source-over';
+  const floorG = dctx.createLinearGradient(fieldX0, 0, fieldX1, 0);
+  floorG.addColorStop(0,'rgba(242,176,74,0.045)');
+  floorG.addColorStop(0.5,'rgba(242,176,74,0.018)');
+  floorG.addColorStop(1,'rgba(242,176,74,0.0)');
+  dctx.fillStyle = floorG;
+  dctx.fillRect(fieldX0, bandY0, fieldW, bandHt);
+  // the centre line the field lives on
+  dctx.fillStyle = 'rgba(245,230,200,0.10)';
+  dctx.fillRect(fieldX0 + fieldW*0.5, bandY0, 1, bandHt);
+
+  // --- the board rows ----------------------------------------------
+  const fs = Math.max(9, Math.min(14, S.bandH * 0.34));
+  const rowY = r => bandTop + r.row * S.bandH;
+
+  for (const r of S.rows){
+    const y = rowY(r);
+    const cy = y + S.bandH * 0.60;
+    const live = r.status === 'boarding';
+    const out = live ? 0 : Math.min(1, r.out);
+    const dim  = live ? 1 : Math.max(0, 1 - out);
+    const strike = (!live) ? Math.min(1, out * 2.6) : 0;
+
+    // row hairline, dimmer for older rows
+    const rowA = live ? 0.10 + 0.10 * (1 - r.age / r.life) : 0.05 * (1 - out);
+    dctx.fillStyle = `rgba(245,230,200,${rowA})`;
+    dctx.fillRect(left, y + 0.5, right - left, 1);
+
+    // the row number
+    dctx.font = `500 ${fs*0.78}px "IBM Plex Mono","Courier New",monospace`;
+    dctx.textBaseline = 'alphabetic';
+    dctx.fillStyle = `rgba(242,176,74,${(live?0.42:0.16) * dim})`;
+    dctx.fillText(String(r.no).padStart(2,'0'), left + 2, cy);
+
+    // the three factual columns — the statement of the row
+    dctx.font = `400 ${fs}px "IBM Plex Mono","Courier New",monospace`;
+    const colA = left + 30;
+    dctx.fillStyle = `rgba(245,230,200,${0.72 * dim})`;
+    dctx.fillText(clamp(r.place, 24), colA, cy);
+
+    const colB = left + 0.175*(right-left);
+    dctx.fillStyle = `rgba(245,230,200,${0.50 * dim})`;
+    dctx.fillText(clamp(r.who, 30), colB, cy);
+
+    const colC = left + 0.375*(right-left);
+    dctx.fillStyle = `rgba(242,176,74,${0.56 * dim})`;
+    dctx.fillText(clamp(r.thing, 26), colC, cy);
+
+    // the "held" bar — the row's length, and the thing you are holding
+    const hx0 = left + 0.545*(right-left);
+    const hw = CFG.colHold * (right-left) * 0.30 * (0.55 + 0.45 * Math.min(1, r.age / r.life + 0.2));
+    const isHeld = (S.held === r);
+    const hb = isHeld ? 1 : Math.max(0, 1 - r.age / r.life);
+    dctx.fillStyle = isHeld
+      ? `rgba(255,217,138,${0.18 + 0.25*Math.sin(S.t*7.0)})`
+      : `rgba(242,176,74,${0.30 * hb * dim})`;
+    dctx.fillRect(hx0, cy - fs*0.52, hw, fs*0.86);
+
+    // the gate, seat
+    const gx = hx0 + hw + 12;
+    dctx.font = `500 ${fs*0.94}px "IBM Plex Mono","Courier New",monospace`;
+    dctx.fillStyle = `rgba(245,230,200,${0.62 * dim})`;
+    dctx.fillText(r.gate, gx, cy);
+    dctx.fillStyle = `rgba(245,230,200,${0.26 * dim})`;
+    dctx.fillText(r.seat, gx + fs*2.5, cy);
+
+    // the status column — the row's own reading of itself
+    const sx = right - 86;
+    dctx.font = `500 ${fs*0.86}px "IBM Plex Mono","Courier New",monospace`;
+    if (isHeld){
+      const blink = 0.6 + 0.4*Math.abs(Math.sin(S.t*5.2));
+      dctx.fillStyle = `rgba(255,217,138,${blink})`;
+      dctx.fillText('STILL BOARDING', sx, cy);
+    } else if (live){
+      dctx.fillStyle = `rgba(245,230,200,${0.30 * dim})`;
+      dctx.fillText('boarding', sx, cy);
+    } else if (r.status === 'arrived'){
+      dctx.fillStyle = `rgba(242,176,74,${0.75 * dim})`;
+      dctx.fillText('arrived', sx, cy);
+    } else {
+      dctx.fillStyle = `rgba(232,100,63,${0.80 * dim})`;
+      dctx.fillText('discarded', sx, cy);
+    }
+
+    // struck / resolved rows get a crossing line, drawn to reveal
+    if (!live && strike > 0){
+      const xx0 = colA - 2, xx1 = colA - 2 + (right - 86 - colA + 60) * Math.min(1, strike);
+      dctx.strokeStyle = r.status === 'discarded' ? `rgba(232,100,63,${0.5*strike})` : `rgba(242,176,74,${0.24*strike})`;
+      dctx.lineWidth = 1;
+      dctx.beginPath(); dctx.moveTo(xx0, cy - fs*0.30); dctx.lineTo(xx1, cy - fs*0.30); dctx.stroke();
+    }
+  }
+
+  // --- the window seam: the boundary of the visible timeline --------
+  // a slow vertical hairline that sweeps across the board at the speed
+  // of the window; the field collapses into it as it passes
+  const seamX = left + (((S.t * 0.055) % 1) * (right - left));
+  dctx.fillStyle = 'rgba(255,217,138,0.28)';
+  dctx.fillRect(seamX, bandY0 - 6, 1, bandHt + 12);
+  dctx.fillStyle = 'rgba(255,217,138,0.10)';
+  dctx.fillRect(seamX - 1, bandY0 - 6, 3, bandHt + 12);
+
+  // --- cursor reticle and hit readout ------------------------------
+  if (INTERACT.holding || INTERACT.mx){
+    els.reticle.style.opacity = '1';
+    els.reticle.style.left = INTERACT.mx + 'px';
+    els.reticle.style.top  = INTERACT.my + 'px';
+  } else {
+    els.reticle.style.opacity = '0';
+  }
+  updateHit();
+
+  // --- HUD counters --------------------------------------------------
+  els.cTrue.textContent = String(S.arrivals).padStart(3,'0');
+  els.cRoom.textContent = String(S.discards).padStart(3,'0');
+  const open = S.rows.filter(r => r.status === 'boarding').length;
+  els.cOpen.textContent = String(open).padStart(2,'0');
+  const due = S.rows.filter(r => r.status === 'boarding' && (r.life - r.age) < 6).length;
+  els.cDue.textContent = String(due).padStart(2,'0');
+
+  // --- prose rotation -----------------------------------------------
+  S.proseCool -= dt;
+  if (S.proseCool <= 0){
+    S.proseCool = 11.0;
+    els.prose.classList.add('dim');
+    setTimeout(() => {
+      S.proseLine = (S.proseLine + 1) % PROSE_LINES.length;
+      els.prose.textContent = PROSE_LINES[S.proseLine];
+      els.prose.classList.remove('dim');
+    }, 380);
+  }
+
+  requestAnimationFrame(frame);
+}
+
+function clamp(s, n){ return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+
+let hitEls = null;
+function updateHit(){
+  const row = S.cursorRow >= 0 ? S.rows.find(r => r.row === S.cursorRow) : null;
+  if (!row){ els.hit.style.opacity = '0'; return; }
+  const order = row.status === 'boarding' ? 'boarding' : row.status;
+  const state = row.status === 'boarding'
+    ? `<b>${order}</b> · ${clamp(row.place, 22)}`
+    : `<span class="strike">${order}</span> · ${clamp(row.place, 22)}`;
+  els.hit.innerHTML = `${state}<br><span style="color:rgba(245,230,200,.42)">${row.who} — ${row.thing}</span>`;
+  els.hit.style.opacity = '1';
+  els.hit.style.left = (INTERACT.mx + 18) + 'px';
+  els.hit.style.top  = (INTERACT.my - 34) + 'px';
+}
+
+/* ------------------------------------------------------------- handlers */
+
+function setPointer(e){
+  INTERACT.mx = e.clientX; INTERACT.my = e.clientY;
+}
+
+window.addEventListener('pointermove', e => {
+  setPointer(e);
+});
+window.addEventListener('pointerdown', e => {
+  setPointer(e);
+  INTERACT.pointers.set(e.pointerId, true);
+  S.holdT = 0;
+  if (!INTERACT.holding) S.press = Math.max(S.press, 0.1);
+});
+function release(e){
+  INTERACT.pointers.delete(e.pointerId);
+}
+window.addEventListener('pointerup', release);
+window.addEventListener('pointercancel', release);
+window.addEventListener('pointerleave', e => { INTERACT.pointers.delete(e.pointerId); });
+
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === ' '){ e.preventDefault(); advanceProse(); }
+  if (k === 'r'){ e.preventDefault(); reseed(); }
+  if (k === 'enter'){ e.preventDefault(); // force a departure
+    const r = nextRow();
+    if (r) departRow(r, Math.random() < 0.5 ? 'arrived' : 'discarded');
+  }
+});
+
+function advanceProse(){
+  S.proseLine = (S.proseLine + 1) % PROSE_LINES.length;
+  els.prose.textContent = PROSE_LINES[S.proseLine];
+  els.prose.classList.remove('dim');
+  S.proseCool = 11.0;
+}
+
+function reseed(){
+  S.seed = (S.seed * 1664525 + 1013904223) >>> 0;
+  S.arrivals = 0; S.discards = 0; S.streak = 0;
+  S.hist = [];
+  S.held = null;
+  seedBoard();
+  layout();
+  addBeat(null, 'arrive');
+}
+
+window.addEventListener('resize', () => { layout(); });
+
+/* ------------------------------------------------------------------ boot */
+
+seedBoard();
+layout();
+addBeat(S.rows[0], 'arrive');
+els.prose.textContent = PROSE_LINES[0];
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
