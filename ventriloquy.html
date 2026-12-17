@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ventriloquy</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;600&family=Crimson+Text:ital,wght@0,400;1,400&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+
+  body {
+    background: #05060f;
+    color: #b9cbe0;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 14px;
+    line-height: 1.72;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* the room is fog; the fog is cold-ethereal */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 78% 55% at 50% 58%, rgba(124,163,196,0.10) 0%, rgba(5,6,15,0) 70%),
+      radial-gradient(ellipse 60% 40% at 50% 8%, rgba(232,240,248,0.05) 0%, rgba(5,6,15,0) 72%);
+    pointer-events: none;
+    z-index: 0;
+  }
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(ellipse at center, transparent 46%, rgba(5,6,15,0.92) 100%);
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  /* breathing fog motes, pure CSS */
+  .mote {
+    position: fixed;
+    border-radius: 50%;
+    background: rgba(155,193,224,0.55);
+    filter: blur(7px);
+    pointer-events: none;
+    z-index: 1;
+    animation: drift linear infinite;
+  }
+  @keyframes drift {
+    0%   { transform: translate3d(0, 0, 0) scale(1); opacity: 0; }
+    18%  { opacity: var(--o, 0.35); }
+    82%  { opacity: var(--o, 0.35); }
+    100% { transform: translate3d(var(--dx, 30px), -110vh, 0) scale(1.5); opacity: 0; }
+  }
+
+  #stage {
+    position: relative;
+    z-index: 3;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 0 26px;
+    min-height: 0;
+  }
+
+  #chrome {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 18px 0 10px;
+    border-bottom: 1px solid rgba(124,163,196,0.16);
+    letter-spacing: 0.16em;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    color: #6f8aa6;
+    flex-shrink: 0;
+  }
+  #chrome .t { color: #e8f0f8; letter-spacing: 0.28em; }
+
+  #meter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #meter .seg {
+    width: 15px;
+    height: 3px;
+    background: rgba(124,163,196,0.18);
+    transition: background 320ms ease;
+  }
+  #meter .seg.on { background: #e8f0f8; }
+  #meter .seg.half { background: #7ba4c4; }
+  #meter .lbl { margin-left: 6px; font-size: 9.5px; color: #6f8aa6; }
+
+  #output {
+    flex: 1;
+    overflow-y: auto;
+    padding: 22px 2px 12px;
+    scroll-behavior: smooth;
+    min-height: 0;
+  }
+  #output::-webkit-scrollbar { width: 3px; }
+  #output::-webkit-scrollbar-thumb { background: rgba(124,163,196,0.22); }
+
+  .line {
+    margin-bottom: 10px;
+    animation: rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(7px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .room { color: #6f8aa6; font-size: 10.5px; letter-spacing: 0.2em; text-transform: uppercase; margin: 20px 0 6px; }
+  .prose { color: #c3d3e6; }
+  .prose.soft { color: #93aec6; }
+  .said { color: #e8f0f8; font-family: 'Crimson Text', Georgia, serif; font-size: 19px; line-height: 1.5; }
+  .said::before { content: '“'; color: #5b7f9e; }
+  .said::after { content: '”'; color: #5b7f9e; }
+  .heard { color: #8fb0cc; font-family: 'Crimson Text', Georgia, serif; font-style: italic; font-size: 17.5px; }
+  .sound { color: #5b7f9e; font-family: 'Crimson Text', Georgia, serif; font-style: italic; font-size: 16px; letter-spacing: 0.02em; }
+  .echo { color: #47637d; font-family: 'Crimson Text', Georgia, serif; font-style: italic; font-size: 15px; }
+  .void { color: #3a4d60; letter-spacing: 0.2em; text-transform: uppercase; font-size: 10px; }
+  .warn { color: #7a94ac; font-size: 12px; }
+  .verdict { color: #e8f0f8; letter-spacing: 0.14em; font-size: 11px; text-transform: uppercase; }
+
+  #prompt {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0 20px;
+    border-top: 1px solid rgba(124,163,196,0.14);
+    flex-shrink: 0;
+  }
+  #prompt .sig {
+    color: #5b7f9e;
+    font-size: 12px;
+    white-space: nowrap;
+    letter-spacing: 0.06em;
+  }
+  #prompt .sig b { color: #b9cbe0; font-weight: 400; }
+  #cmd {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #e8f0f8;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 14px;
+    caret-color: #e8f0f8;
+    letter-spacing: 0.02em;
+  }
+  #cmd::placeholder { color: #3f5568; }
+
+  #hint {
+    text-align: right;
+    color: #3f5568;
+    font-size: 9.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    padding-bottom: 16px;
+    flex-shrink: 0;
+  }
+
+  body.borrowed { color: #7f98b0; }
+  body.borrowed #stage { opacity: 0.86; transition: opacity 1.8s ease; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mote { display: none; }
+    .line { animation: none; }
+  }
+  @media (max-width: 620px) {
+    body { font-size: 13px; }
+    #stage { padding: 0 16px; }
+    .said { font-size: 17px; }
+    #output { padding-top: 16px; }
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="chrome">
+    <span class="t">Ventriloquy</span>
+    <div id="meter">
+      <span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span>
+      <span class="lbl">depth</span>
+    </div>
+  </div>
+  <div id="output"></div>
+  <div id="prompt">
+    <span class="sig"><b>you</b> &rsaquo;</span>
+    <input id="cmd" autocomplete="off" spellcheck="false" placeholder="type. the room only answers the verbs you mean." />
+  </div>
+  <div id="hint">listen &middot; borrow &middot; speak &middot; say &middot; give</div>
+</div>
+<script>
+(function () {
+  'use strict';
+
+  /* ─────────────────────────────────────────────────────────────
+     VENTRILOQUY
+     A room with no walls. You are not the only thing in here that
+     can produce a voice, and only one of those voices is yours.
+     ───────────────────────────────────────────────────────────── */
+
+  const out = document.getElementById('output');
+  const input = document.getElementById('cmd');
+  const segs = Array.from(document.querySelectorAll('#meter .seg'));
+
+  const state = {
+    depth: 0,          // 0..5 — how borrowed your voice has become
+    heard: {},         // names of voices the room has shown you
+    borrowed: null,    // whose voice you are currently carrying
+    borrowedAge: 0,    // how many turns you've held it
+    said: 0,           // how many true sentences you have spoken yourself
+    listened: 0,
+    turns: 0,
+    door: false,
+    ending: null,
+    lines: 0,
+    lastEcho: null,
+    idle: 0
+  };
+
+  const VOICES = [
+    {
+      id: 'child',
+      name: 'the child in the wall',
+      timbre: 'small, and far too close',
+      line: 'I have been saying your name since before you had one.',
+      breath: 'a syllable rises and closes again, like a hand.'
+    },
+    {
+      id: 'host',
+      name: 'the host of the doorway',
+      timbre: 'patient, mid-sentence',
+      line: 'I am the last one to leave, and I am the room that leaves.',
+      breath: 'the air inhales and forgets to finish.'
+    },
+    {
+      id: 'bell',
+      name: 'the bell without a tower',
+      timbre: 'not quite a person',
+      line: 'When I answer, it is the shape of an answer, and nothing answers.',
+      breath: 'a bell rings in the next room. The next room is not there.'
+    },
+    {
+      id: 'you',
+      name: 'the one who followed you in',
+      timbre: 'sounding exactly like you',
+      line: 'I am the thing in here that also knows the way to the door.',
+      breath: 'your own throat hums, one half-step too late.'
+    }
+  ];
+
+  /* ── helpers ─────────────────────────────────────────────── */
+
+  function push(html, cls) {
+    const d = document.createElement('div');
+    d.className = (cls || '');
+    d.innerHTML = html;
+    out.appendChild(d);
+    state.lines++;
+    out.scrollTop = out.scrollHeight;
+    return d;
+  }
+
+  function say(text) { push(text, 'prose'); }
+  function soft(text) { push(text, 'prose soft'); }
+  function spoken(text) { push(text, 'said'); }
+  function heard(text) { push(text, 'heard'); }
+  function sound(text) { push(text, 'sound'); }
+  function echo(text) { push(text, 'echo'); }
+  function verdict(text) { push(text, 'verdict'); }
+  function room(name) { push(name, 'room'); }
+
+  function updateMeter() {
+    const d = state.depth;
+    segs.forEach((s, i) => {
+      s.classList.toggle('on', i < d);
+      s.classList.toggle('half', i === d && d > 0);
+    });
+    document.body.classList.toggle('borrowed', state.depth >= 3);
+  }
+
+  function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+  /* ── fog motes ───────────────────────────────────────────── */
+
+  function seedMotes() {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const n = 14;
+    for (let i = 0; i < n; i++) {
+      const m = document.createElement('div');
+      m.className = 'mote';
+      const size = 6 + Math.random() * 22;
+      m.style.width = size + 'px';
+      m.style.height = size + 'px';
+      m.style.left = (Math.random() * 100) + 'vw';
+      m.style.top = (100 + Math.random() * 30) + 'vh';
+      m.style.setProperty('--dx', (Math.random() * 80 - 40) + 'px');
+      m.style.setProperty('--o', (0.10 + Math.random() * 0.22).toFixed(2));
+      m.style.animationDuration = (34 + Math.random() * 52) + 's';
+      m.style.animationDelay = (-Math.random() * 60) + 's';
+      document.body.appendChild(m);
+    }
+  }
+
+  /* ── the sound of the room between commands ─────────────── */
+
+  const AMBIENT = [
+    'a soft tapping, though nothing is touching.',
+    'the air exhales slowly, and the exhale is out of time with yours.',
+    'somewhere above you, a sentence ends without being spoken.',
+    'the floorboards take a step that you did not take.',
+    'a voice, distant, clearing its throat.',
+    'the light creaks as it thins.',
+    'nothing. The nothing has a texture, and it is almost familiar.'
+  ];
+
+  /* ── the room's verbs ─────────────────────────────────────── */
+
+  const OBJECTS = {
+    you: ['you', 'self', 'myself', 'body', 'hands', 'hand', 'throat'],
+    door: ['door', 'exit', 'way', 'way out', 'out'],
+    wall: ['wall', 'walls', 'room', 'roomframe'],
+    air: ['air', 'fog', 'breath', 'light'],
+    voice: ['voice', 'voices', 'sound', 'echo', 'echoes'],
+    mirror: ['mirror', 'glass', 'reflection', 'window']
+  };
+
+  function resolveObject(word) {
+    if (!word) return null;
+    for (const k in OBJECTS) {
+      if (OBJECTS[k].indexOf(word) !== -1) return k;
+    }
+    return null;
+  }
+
+  /* ── core responses ───────────────────────────────────────── */
+
+  function describeRoom() {
+    room('the room');
+    say('You are in a room the size of a held breath. There are no corners: the walls curve up and the ceiling is open all the way to nothing.');
+    say('The floor is faintly luminous, like the underside of ice. In the centre of the room there is no centre, only a slight thickening of the fog where something has been spoken — many times, and recently.');
+    if (state.depth === 0) {
+      soft('Your voice is in your throat, sound and entire.');
+    } else if (state.depth < 3) {
+      soft('Your voice is a little further from you than it was.');
+    } else {
+      soft('The voice you use is not the one you came in with. It is being kept somewhere warm, and it is still there.');
+    }
+    if (!state.heard.child) {
+      soft('Something in the wall is humming a name that is almost yours.');
+    }
+  }
+
+  function listen() {
+    state.listened++;
+    sound('You listen. The room listens back, which is a different thing than hearing.');
+    const names = VOICES.filter(v => !state.heard[v.id]);
+    if (names.length) {
+      const v = names[0];
+      state.heard[v.id] = true;
+      heard(v.breath);
+      if (v.id === 'child') {
+        say('A small voice answers from the wall — not words, but the shape of words, as though it had learned them by being spoken to.');
+        push('you have heard <b>the child in the wall</b>.', 'warn');
+      } else if (v.id === 'host') {
+        say('Something at the far edge of the room is mid-sentence. It has been mid-sentence since you arrived.');
+        push('you have heard <b>the host of the doorway</b>.', 'warn');
+      } else if (v.id === 'bell') {
+        sound('A bell rings where there is no tower and no bell. The ring has the shape of an answer.');
+        push('you have heard <b>the bell without a tower</b>.', 'warn');
+      } else {
+        echo('Your own voice says something from the dark, half a beat after you stopped.');
+        push('you have heard <b>the one who followed you in</b>.', 'warn');
+      }
+      if (state.depth < 2) soft('You could borrow it, if you know the verb.');
+    } else {
+      sound('You listen. Everyone in here is already known to you. That is not the same as being known.');
+    }
+    if (state.listened >= 3 && !state.door) {
+      soft('With the fog thinned you can make out a door. It is the colour of the air just before morning.');
+      state.door = true;
+    }
+  }
+
+  function borrow(which) {
+    const v = VOICES.find(x => x.id === which) || VOICES.find(x => x.name.indexOf(which) !== -1);
+    if (!v) {
+      soft('You reach for a voice, but you do not know whose.');
+      return;
+    }
+    if (!state.heard[v.id]) {
+      soft('You cannot borrow what you have not heard. Listen first.');
+      return;
+    }
+    if (state.borrowed === v.id) {
+      soft('You are already wearing it. It fits worse the longer you keep it.');
+      return;
+    }
+    state.borrowed = v.id;
+    state.borrowedAge = 0;
+    state.depth = Math.min(5, state.depth + 1);
+    updateMeter();
+    sound('You draw ' + v.name + ' up into your mouth. It is ' + v.timbre + '.');
+    echo('Somewhere behind your teeth, something steps aside.');
+    if (state.depth >= 4) {
+      warn('The room has noticed. The fog leans in.');
+    }
+    if (v.id === 'you') {
+      echo('It is your voice, and it is one half-step late. You do not remember giving it permission.');
+    }
+  }
+
+  function speak(text) {
+    if (!text) {
+      soft('You open your mouth. Nothing insists on being said.');
+      return 0;
+    }
+    if (!state.borrowed) {
+      state.said++;
+      spoken(text);
+      say('The words come out in your own voice. They are small, and they are real, and the room takes them the way soil takes rain.');
+      return 2;
+    }
+    const v = VOICES.find(x => x.id === state.borrowed);
+    spoken(text);
+    sound('It is ' + v.name + ' that says it. Your lips only moved.');
+    echo('The room turns toward the sound, looking for the one who said it — and finds you.');
+    return 1;
+  }
+
+  function give() {
+    if (!state.borrowed) {
+      soft('You have nothing to give that is not yours.');
+      return;
+    }
+    const v = VOICES.find(x => x.id === state.borrowed);
+    state.depth = Math.max(0, state.depth - 2);
+    state.borrowed = null;
+    updateMeter();
+    sound('You let ' + v.name + ' go. It does not leave immediately.');
+    say('Its sentence stays in your mouth a moment longer than the rest of it, then thins and is gone.');
+    echo('You are quieter now. Quieter than you were when you arrived.');
+  }
+
+  function openDoor() {
+    if (!state.door) {
+      soft('There is no door to open yet. The room is still mostly fog.');
+      return;
+    }
+    if (state.depth === 0) {
+      ending('quiet');
+      return;
+    }
+    if (state.depth >= 3) {
+      ending('borrowed');
+      return;
+    }
+    ending('half');
+  }
+
+  function ending(kind) {
+    state.ending = kind;
+    room('the threshold');
+    if (kind === 'quiet') {
+      verdict('you leave with your own voice');
+      say('You open the door. It is lighter than you expect. Cold air crosses the floor toward you, and it does not carry anyone else in it.');
+      say('Outside, your voice is in your throat, sound and entire, and no one in the fog answers when you say a word to check.');
+      soft('The door closes behind you and the room becomes what it always was: a room with no corners, empty, almost finished.');
+    } else if (kind === 'borrowed') {
+      verdict('you leave carrying someone else');
+      say('You open the door. It is lighter than you expect, and the cold air smells of nothing at all.');
+      say('You step out, and the voice you use to describe the morning is not the voice that came in. It is patient. It is mid-sentence. It will end the sentence, later, in a room you have not reached yet.');
+      soft('Behind you, the fog closes over the place where your voice used to be, and keeps it.');
+    } else {
+      verdict('you leave; the fog follows half a pace behind');
+      say('You open the door. There is a corridor, and the corridor is the same size as the room, which means you have not left yet.');
+      say('You speak, and the air arrives at your words with a small delay, as though the fog were repeating them to itself.');
+      soft('You go on. The door stays open; that is what doors are for.');
+    }
+    push('<br><span class="warn">the room goes on without you. refresh to enter again.</span>', 'warn');
+    state.ending = kind;
+    document.getElementById('prompt').style.display = 'none';
+  }
+
+  /* ── parser ───────────────────────────────────────────────── */
+
+  const VERB_ALIAS = {
+    l: 'look', look: 'look', see: 'look', examine: 'look', x: 'look', '?': 'help',
+    help: 'help', h: 'help', verbs: 'help',
+    listen: 'listen', hear: 'listen',
+    borrow: 'borrow', wear: 'borrow', take: 'borrow', carry: 'borrow', adopt: 'borrow',
+    speak: 'speak', say: 'speak', tell: 'speak', utter: 'speak', test: 'speak', ask: 'speak',
+    give: 'give', release: 'give', drop: 'give', return: 'give', let: 'give',
+    open: 'open', leave: 'open', out: 'open', exit: 'open', go: 'open',
+    wait: 'wait', z: 'wait', stay: 'wait', breathe: 'wait',
+    touch: 'touch', feel: 'touch', close: 'touch', approach: 'touch',
+    who: 'who', names: 'who', voices: 'who'
+  };
+
+  function parse(raw) {
+    const text = raw.trim();
+    if (!text) return;
+    state.turns++;
+    state.idle = 0;
+    push('<span class="void">› ' + escapeHtml(text) + '</span>');
+
+    const words = text.toLowerCase().replace(/[.,!?;:]/g, ' ').split(/\s+/).filter(Boolean);
+    let verb = VERB_ALIAS[words[0]] || null;
+
+    // "say ..." takes everything after the verb as content
+    if (words[0] === 'say' || words[0] === 'speak' || words[0] === 'tell' || words[0] === 'utter' || words[0] === 'ask') {
+      speak(words.slice(1).join(' '));
+      afterTurn();
+      return;
+    }
+
+    // "give the child's voice back" / "let go"
+    if (verb === 'give') { give(); afterTurn(); return; }
+
+    if (verb === 'borrow') {
+      let which = words.slice(1).join(' ');
+      if (!which) {
+        soft('Borrow whose voice? Try: borrow the child, borrow the host, borrow the bell, borrow the one who followed you in.');
+      } else if (which.indexOf('child') !== -1) borrow('child');
+      else if (which.indexOf('host') !== -1 || which.indexOf('door') !== -1) borrow('host');
+      else if (which.indexOf('bell') !== -1) borrow('bell');
+      else if (which.indexOf('you') !== -1 || which.indexOf('follow') !== -1 || which.indexOf('self') !== -1) borrow('you');
+      else soft('That is not a voice you can name in here.');
+      afterTurn();
+      return;
+    }
+
+    if (verb === 'listen') { listen(); afterTurn(); return; }
+
+    if (verb === 'open') {
+      const obj = resolveObject(words[1]);
+      if (obj === 'door' || words.length === 1) { openDoor(); afterTurn(); return; }
+      soft('You reach for the ' + words[1] + '. It does not take.');
+      afterTurn();
+      return;
+    }
+
+    if (verb === 'look') {
+      const obj = resolveObject(words[1]);
+      if (obj === 'you') {
+        soft('A body, standing. Hands that are still yours. A throat that has been used by other things tonight.');
+      } else if (obj === 'door') {
+        if (state.door) say('The door is the colour of the air before morning. It is ajar, or it has always been open, or it is exactly shut.');
+        else soft('No door yet. The room is all wall, and the wall is all fog.');
+      } else if (obj === 'wall') {
+        say('The walls curve toward you like the inside of a sentence that has not decided where to end.');
+      } else if (obj === 'air') {
+        say('The air is faintly soft, as though something were breathing it for you.');
+      } else if (obj === 'voice') {
+        who();
+      } else if (obj === 'mirror') {
+        soft('There is no mirror. There is a place in the fog that returns you slightly wrong.');
+      } else {
+        describeRoom();
+      }
+      afterTurn();
+      return;
+    }
+
+    if (verb === 'who') { who(); afterTurn(); return; }
+
+    if (verb === 'help') {
+      soft('verbs the room answers: look, listen, borrow <voice>, say <words>, give, open, wait, touch, who.');
+      soft('it does not answer anything else. it is not being unkind.');
+      afterTurn();
+      return;
+    }
+
+    if (verb === 'wait') {
+      sound('You wait. The room waits with you, and its waiting is slightly out of step with yours.');
+      soft('The fog thins by one breath.');
+      if (state.listened < 2) state.listened++;
+      if (state.listened >= 3 && !state.door) {
+        soft('A door has become visible, the colour of the air before morning.');
+        state.door = true;
+      }
+      afterTurn();
+      return;
+    }
+
+    if (verb === 'touch') {
+      const obj = resolveObject(words[1]);
+      if (obj === 'wall') {
+        say('The wall gives slightly, like the inside of a cheek. You decide not to press further.');
+      } else if (obj === 'door') {
+        if (state.door) openDoor();
+        else soft('You touch the air where a door would be. It is warm, and it is not.');
+      } else {
+        soft('You put your hand out. The fog moves around it and does not close.');
+      }
+      afterTurn();
+      return;
+    }
+
+    // unrecognized
+    soft('The room does not answer that. It only answers verbs that name something in here.');
+    afterTurn();
+  }
+
+  function who() {
+    const known = VOICES.filter(v => state.heard[v.id]);
+    if (!known.length) {
+      soft('You know of no one else yet. Listen.');
+      return;
+    }
+    soft('In here there ' + (known.length === 1 ? 'is' : 'are') + ' ' + known.length + ' voice' + (known.length === 1 ? '' : 's') + ':');
+    known.forEach(v => {
+      echo('— ' + v.name + ', ' + v.timbre + '.');
+    });
+    if (state.borrowed) {
+      echo('and the one you are currently carrying: ' + VOICES.find(v => v.id === state.borrowed).name + '.');
+    } else {
+      echo('and your own, which is still yours.');
+    }
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  /* ── turn bookkeeping ─────────────────────────────────────── */
+
+  function afterTurn() {
+    if (state.ending) return;
+    if (state.borrowed) {
+      state.borrowedAge++;
+      if (state.borrowedAge >= 4 && state.depth < 5) {
+        state.depth = Math.min(5, state.depth + 1);
+        updateMeter();
+        echo('The voice has settled in. It is beginning to feel like yours.');
+      }
+    }
+    if (Math.random() < 0.32) {
+      sound(pick(AMBIENT));
+    }
+    input.value = '';
+    out.scrollTop = out.scrollHeight;
+  }
+
+  /* ── idle / ambient nudging ───────────────────────────────── */
+
+  setInterval(function () {
+    if (state.ending) return;
+    state.idle++;
+    if (state.idle >= 9) {
+      state.idle = 0;
+      sound(pick(AMBIENT));
+    }
+  }, 1100);
+
+  /* ── boot ─────────────────────────────────────────────────── */
+
+  function boot() {
+    seedMotes();
+    updateMeter();
+    room('the room');
+    say('You come in the way everyone comes in: already halfway, having decided not to notice the threshold.');
+    say('The room is the size of a held breath. The fog is warm and slightly out of step with you, as if someone had already been breathing in here and had stopped a moment ago.');
+    soft('Your voice is in your throat, sound and entire.');
+    soft('Try: look — listen — borrow — say — give.');
+    input.focus();
+  }
+
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      const v = input.value;
+      if (!v.trim()) return;
+      parse(v);
+    }
+  });
+
+  document.addEventListener('click', function (e) {
+    if (e.target.tagName !== 'INPUT' && !state.ending) input.focus();
+  });
+
+  window.addEventListener('keydown', function (e) {
+    if (e.key === '/' && document.activeElement !== input && !state.ending) {
+      e.preventDefault();
+      input.focus();
+    }
+  });
+
+  boot();
+})();
+</script>
+</body>
+</html>
