@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jamb — a threshold you let fall</title>
+<style>
+  :root{
+    --paper:#fff7fa;
+    --deep:#ffeef3;
+    --blush:#f9cbdc;
+    --peach:#ffd3b0;
+    --butter:#ffeaa7;
+    --mint:#b8e6cf;
+    --lav:#d6c5ef;
+    --ink:#4a3a55;
+    --soft:#7d6486;
+    --gold:#f7b955;
+    --rose:#e8899f;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0;overflow:hidden}
+  body{
+    background:
+      radial-gradient(120% 90% at 50% 10%, var(--paper) 0%, var(--deep) 44%, var(--blush) 80%, #f2b3c8 100%);
+    color:var(--ink);
+    font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+    cursor: crosshair;
+    user-select:none;
+    touch-action:none;
+  }
+  #grain{
+    position:fixed;inset:0;pointer-events:none;z-index:40;opacity:.5;
+    background-image:
+      radial-gradient(rgba(120,80,110,.13) 1px, transparent 1.1px),
+      radial-gradient(rgba(120,80,110,.08) 1px, transparent 1.1px);
+    background-size:5px 5px, 7px 7px;
+    background-position:0 0, 3px 4px;
+    mix-blend-mode:multiply;
+  }
+  #vignette{
+    position:fixed;inset:0;pointer-events:none;z-index:39;
+    box-shadow: inset 0 0 190px rgba(225,155,180,.5), inset 0 0 70px rgba(255,255,255,.4);
+  }
+  canvas{display:block;position:fixed;inset:0;z-index:10;width:100%;height:100%}
+
+  .corner{position:fixed;z-index:30;pointer-events:none}
+  #title{top:26px;left:30px}
+  #title h1{
+    margin:0;font-size:13px;font-weight:600;letter-spacing:.34em;text-transform:uppercase;
+    color:var(--ink);opacity:.78;
+  }
+  #title .sub{
+    margin-top:7px;font-size:10px;letter-spacing:.2em;text-transform:uppercase;
+    color:var(--soft);opacity:.75;
+  }
+
+  #prose{
+    bottom:26px;left:30px;max-width:min(46ch,52vw);
+    font-size:12.5px;line-height:1.8;color:var(--ink);opacity:.88;
+    letter-spacing:.01em;font-style:italic;
+  }
+  #prose .ln{display:block;transition:opacity 1s ease, transform 1s ease;opacity:0;transform:translateY(5px);position:absolute;bottom:0;left:0}
+  #prose{position:fixed;min-height:3em}
+  #prose .ln.on{opacity:1;transform:none;position:relative}
+
+  #hud{
+    top:26px;right:30px;text-align:right;
+    font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--soft);
+    display:flex;flex-direction:column;gap:8px;align-items:flex-end;
+  }
+  #hud .row{display:flex;gap:10px;align-items:baseline;justify-content:flex-end}
+  #hud .k{opacity:.6;min-width:7ch;text-align:right}
+  #hud .v{color:var(--ink);font-variant-numeric:tabular-nums;min-width:11ch;text-align:right;font-size:11px;letter-spacing:.06em}
+  #bar{
+    width:172px;height:3px;border-radius:2px;background:rgba(125,100,134,.14);
+    overflow:hidden;position:relative;margin-top:3px;
+  }
+  #barFill{
+    position:absolute;left:0;top:0;height:100%;width:0%;
+    background:linear-gradient(90deg, var(--mint), var(--butter) 55%, var(--rose));
+    transition:width .06s linear;
+  }
+  #barThresh{
+    position:absolute;top:-2px;width:1px;height:7px;background:var(--rose);opacity:.55;left:70%;
+  }
+
+  #foot{
+    bottom:26px;right:30px;text-align:right;
+    font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;
+    color:var(--soft);opacity:.6;line-height:2;pointer-events:none;
+  }
+  #foot b{font-weight:500;color:var(--ink);opacity:.75}
+
+  #hint{
+    position:fixed;left:50%;bottom:104px;transform:translateX(-50%);
+    z-index:31;font-size:10px;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--soft);pointer-events:none;opacity:0;transition:opacity 1.2s ease;
+  }
+  #hint.on{opacity:.7}
+
+  @media (max-width:720px){
+    #prose{max-width:80vw;font-size:11.5px;bottom:20px;left:20px}
+    #title{top:18px;left:20px}
+    #hud{top:18px;right:20px}
+    #foot{display:none}
+  }
+</style>
+</head>
+<body>
+<div id="vignette"></div>
+
+<canvas id="c"></canvas>
+
+<div class="corner" id="title">
+  <h1>Jamb</h1>
+  <div class="sub">a threshold you let fall</div>
+</div>
+
+<div class="corner" id="prose">
+  <span class="ln" data-l="0">Nothing here is a door yet.</span>
+  <span class="ln" data-l="1">Forty-four planks are standing in a line, leaning on nothing but their neighbours.</span>
+  <span class="ln" data-l="2">Let one go and the rest will follow — as far as you let the falling be paid for.</span>
+  <span class="ln" data-l="3">Hold longer and the chain is granted more; let go early and the line stops short of itself.</span>
+  <span class="ln" data-l="4">Every plank that falls stands back up behind you.</span>
+  <span class="ln" data-l="5">That is the whole agreement of a threshold: it falls, and it is still there.</span>
+</div>
+
+<div class="corner" id="hud">
+  <div class="row"><span class="k">fallen</span><span class="v" id="vFallen">0 / 44</span></div>
+  <div class="row"><span class="k">standing</span><span class="v" id="vStand">44</span></div>
+  <div class="row"><span class="k">reach</span><span class="v" id="vReach">—</span></div>
+  <div class="row"><span class="k">passes</span><span class="v" id="vPast">0</span></div>
+  <div id="bar"><div id="barFill"></div><div id="barThresh"></div></div>
+</div>
+
+<div class="corner" id="foot">
+  <div><b>hold</b> to lean · <b>release</b> to let go</div>
+  <div><b>r</b> rebuild</div>
+</div>
+
+<div id="hint">hold anywhere</div>
+<div id="grain"></div>
+
+<script>
+(function(){
+  'use strict';
+
+  /* ================================================================== */
+  /*  DOM                                                                */
+  /* ================================================================== */
+
+  const cvs = document.getElementById('c');
+  const ctx = cvs.getContext('2d');
+  const elFallen = document.getElementById('vFallen');
+  const elStand  = document.getElementById('vStand');
+  const elReach  = document.getElementById('vReach');
+  const elPast   = document.getElementById('vPast');
+  const elBarFill = document.getElementById('barFill');
+  const elHint   = document.getElementById('hint');
+  const proseEls = Array.from(document.querySelectorAll('#prose .ln'));
+
+  /* ================================================================== */
+  /*  THE LINE                                                           */
+  /* ================================================================== */
+
+  const N = 46;                 // total planks incl. two fixed jamb posts
+  const PLANKS = N - 2;         // 44 that can fall
+  const W = 1280, H = 720;      // design space
+
+  const LINE_TOP_F = 0.345;     // top of the standing line (fraction of H)
+  const LINE_BOT_F = 0.625;     // the floor
+
+  let scale = 1, ox = 0, oy = 0;
+  let topY = 0, botY = 0;
+  let spacing = 0, lineX0 = 0;
+
+  const P = [];
+
+  function makePlank(i){
+    return {
+      i,
+      theta: 0,               // radians from vertical, + = leaning right
+      omega: 0,
+      fallen: false,          // has crossed the lie-down angle
+      lie: 0,                 // 0..1 progress of the lying-down animation
+      age: 0,                 // seconds since it fell
+      glow: 0,                // decay 0..1, the fall halo
+      granted: false,         // inside the paid-for reach window
+      crossed: false,         // theta passed the lie-down angle
+      phase: ((i * 12.9898) % 1 + 1) % 1,   // per-plank procedural identity
+      bias: (i % 2 === 0 ? 1 : -1),         // the set's handed-to set stagger
+      anchor: (i === 0 || i === N - 1),
+    };
+  }
+
+  function build(){
+    P.length = 0;
+    for (let i = 0; i < N; i++) P.push(makePlank(i));
+    // the two end posts lean very slightly *outward* — an open doorway
+    P[0].theta = -0.055;
+    P[N-1].theta = 0.055;
+  }
+
+  /* ================================================================== */
+  /*  LAYOUT                                                             */
+  /* ================================================================== */
+
+  function resize(){
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = innerWidth, h = innerHeight;
+    cvs.width = Math.floor(w * dpr);
+    cvs.height = Math.floor(h * dpr);
+    cvs.style.width = w + 'px';
+    cvs.style.height = h + 'px';
+
+    scale = Math.min(w / W, h / H);
+    ox = (w - W * scale) / 2;
+    oy = (h - H * scale) / 2;
+
+    topY = H * LINE_TOP_F;
+    botY = H * LINE_BOT_F;
+
+    // the line occupies the middle 60% of the design width
+    const lineW = W * 0.60;
+    lineX0 = (W - lineW) / 2;
+    spacing = lineW / (N - 1);
+  }
+
+  /* ================================================================== */
+  /*  THE WORK — the grant                                               */
+  /* ================================================================== */
+
+  // Reach is how many planks the line is *allowed* to lose in this fall.
+  // It is bought by the length of the hold, saturating — you cannot buy
+  // more than the line has patience for.
+  //
+  // reach = round(MAX_REACH * (1 - exp(-hold / TAU)))
+  //
+  // The bar in the HUD only shows the *purchase*, and only while held or
+  // for a breath after release. The number is not the score; the fallen
+  // points are not either. Nothing is kept between passes.
+
+  const MAX_REACH = 26;
+  const TAU = 1.15;             // seconds to buy ~63% of the line's patience
+  const RELASE_GRAVE = 2.8;     // how long the reach readout lingers after release
+
+  let holding = false;
+  let holdT = 0;
+  let holdStart = 0;
+
+  function reachFor(t){
+    return Math.round(MAX_REACH * (1 - Math.exp(-t / TAU)));
+  }
+
+  /* ================================================================== */
+  /*  THE CASCADE                                                        */
+  /* ================================================================== */
+
+  // A release names a plank (the one nearest the pointer x) and a reach
+  // budget: how many planks the line is *allowed* to lose in this fall.
+  //
+  // The mechanism is a single time-driven topple: one link per beat. At
+  // each beat the next plank in the chain is toppled, if the budget has
+  // not been spent. When the budget ends, the plank *after* the last one
+  // gets a push too — but it was never granted, so its own slack holds
+  // it up. That leaning-but-not-falling plank is the whole point of the
+  // piece: the line's patience is visualised as the one that doesn't go.
+
+  let cascade = null;    // { start, reach, until, t, next, step }
+  let passes = 0;
+  let rebuild = null;    // { list:[...indices], t }
+  let settle = 0;
+  let lastRelease = null; // { reach, t }
+
+  const SLACK = 0.30;        // radians: an un-granted plank leans and gives up
+  const GRAVITY = 5.4;
+  const BEAT = 0.075;        // seconds between one plank's fall and the next
+  const TAIL_BEAT = 0.55;    // how long the one-that-doesn't-go is left leaning
+
+  function beginCascade(startIdx, reach){
+    const until = Math.min(N - 2, startIdx + Math.max(0, reach));
+    cascade = {
+      start: startIdx,
+      reach: Math.max(0, reach),
+      until,
+      t: 0,
+      next: startIdx,
+      step: 0,
+      tail: false,
+      tailAt: 0,
+    };
+    for (let j = startIdx; j <= until; j++) P[j].granted = true;
+    // the first plank is toppled immediately
+    oneStep();
+  }
+
+  // topple the next plank in the chain — called by the beat clock
+  function oneStep(){
+    if (!cascade) return;
+    const i = cascade.next;
+    if (i > N - 2) { endCascade(); return; }
+
+    if (cascade.step <= cascade.reach){
+      // granted: real fall
+      knock(i);
+      cascade.step++;
+      cascade.next++;
+      if (cascade.step > cascade.reach){
+        // the next plank is the one the budget did not cover: lean it and
+        // leave it leaning for a beat, then let it settle back
+        const q = P[i + 1];
+        if (q && !q.anchor && !q.fallen){
+          q.omega += 1.9 + 0.4 * q.phase;
+          q.glow = 0.4;
+        }
+        cascade.tail = true;
+        cascade.tailAt = cascade.t;
+      }
+      return;
+    }
+    endCascade();
+  }
+
+  function endCascade(){
+    cascade = null;
+    for (let j = 0; j < N; j++) P[j].granted = false;
+  }
+
+  function knock(i){
+    const p = P[i];
+    if (!p || p.anchor || p.fallen) return;
+    // a decisive topple: each plank is pushed past its own slack so the
+    // chain runs one link at a time, no skipping, no stalling
+    p.theta = Math.max(p.theta, 0.14 + 0.05 * p.phase);
+    p.omega = 7.4 + 1.4 * p.phase;
+    p.glow = 1;
+    p.falling = true;
+  }
+
+  function stepCascade(dt){
+    // ---- the beat clock: one link per BEAT ----
+    if (cascade){
+      cascade.t += dt;
+      const due = (cascade.step) * BEAT;
+      if (cascade.tail){
+        if (cascade.t > cascade.tailAt + TAIL_BEAT) endCascade();
+      } else if (cascade.t >= due && cascade.step <= cascade.reach){
+        oneStep();
+      }
+    }
+
+    // ---- the physics: every plank leans, tips, lies down ----
+    for (let i = 1; i < N - 1; i++){
+      const p = P[i];
+
+      if (p.fallen){
+        p.age += dt;
+        p.lie = Math.min(1, p.lie + dt * 9);
+        p.glow *= Math.pow(0.06, dt);
+        p.omega = 0;
+        continue;
+      }
+
+      // gravity: torque toward the floor, signed by which side it leans to
+      p.omega += (GRAVITY * Math.sin(p.theta)) * dt;
+      p.omega *= Math.pow(0.30, dt);
+      p.theta += p.omega * dt;
+
+      // a plank that was NOT granted cannot lean past its slack: the wall
+      // keeps the plank from committing. That's the whole "budget".
+      if (!p.granted && !p.falling && Math.abs(p.theta) > SLACK){
+        p.theta = Math.sign(p.theta) * SLACK;
+        p.omega *= 0.2;
+      }
+
+      // crossed the lie-down angle → it is a fall
+      if (p.theta > 1.30 && !p.fallen){
+        p.fallen = true;
+        p.age = 0;
+        p.theta = 1.42;
+        p.omega = 0;
+        p.lie = 0;
+      }
+      p.glow *= Math.pow(0.08, dt);
+    }
+  }
+
+  /* ================================================================== */
+  /*  REBUILD — everything that fell is stood back up, right to left     */
+  /* ================================================================== */
+
+  function startRebuild(){
+    const list = [];
+    for (let i = N - 2; i >= 1; i--){
+      if (P[i].fallen || Math.abs(P[i].theta) > 0.05) list.push(i);
+    }
+    if (!list.length) return;
+    rebuild = { list, t: 0 };
+  }
+
+  function stepRebuild(dt){
+    if (!rebuild) return;
+    rebuild.t += dt;
+    const perItem = 0.028;      // seconds between planks standing up
+    const upTime  = 0.42;       // seconds for one plank to straighten
+    let remaining = 0;
+
+    for (let k = 0; k < rebuild.list.length; k++){
+      const i = rebuild.list[k];
+      const p = P[i];
+      const t0 = k * perItem;
+      if (rebuild.t < t0) continue;
+
+      const u = Math.min(1, (rebuild.t - t0) / upTime);
+      // ease out cubic
+      const e = 1 - Math.pow(1 - u, 3);
+
+      p.fallen = false;
+      p.theta = p.theta * (1 - e);
+      p.omega = 0;
+      p.glow = Math.max(p.glow, 0.55 * (1 - u));
+      p.granted = false;
+
+      if (u < 1) remaining++;
+      if (u >= 1){
+        p.theta = 0;
+        p.age = 0;
+        p.lie = 0;
+      }
+    }
+
+    if (remaining === 0){
+      rebuild = null;
+      // a pass is counted once the line is whole again
+      passes++;
+      elPast.textContent = String(passes);
+      // the prose advances slowly — the piece keeps changing its mind
+      const lineIdx = Math.min(5, Math.floor(passes / 2));
+      setProse(lineIdx);
+    }
+  }
+
+  /* ================================================================== */
+  /*  POETRY                                                             */
+  /* ================================================================== */
+
+  let proseIdx = 0;
+  function setProse(i){
+    if (i === proseIdx && proseEls[0].classList.contains('on')) {
+      proseEls[0].classList.add('on');
+      return;
+    }
+    proseIdx = i;
+    for (let k = 0; k < proseEls.length; k++){
+      if (k === i){
+        proseEls[k].classList.add('on');
+      } else {
+        proseEls[k].classList.remove('on');
+      }
+    }
+  }
+
+  /* ================================================================== */
+  /*  DRAW                                                               */
+  /* ================================================================== */
+
+  const dust = [];
+  for (let i = 0; i < 40; i++){
+    dust.push({
+      x: Math.random() * W,
+      y: Math.random() * H,
+      vx: (Math.random() - .5) * 5,
+      vy: (Math.random() - .5) * 3,
+      r: 0.6 + Math.random() * 1.5,
+      a: 0.16 + Math.random() * 0.24,
+      p: Math.random() * Math.PI * 2,
+    });
+  }
+
+  function roundRect(c, x, y, w, h, r){
+    r = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
+
+  let clock = 0;
+
+  function draw(){
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cvs.width, cvs.height);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+
+    const lineLen = spacing * (N - 1);
+    const h = botY - topY;
+
+    /* ---- the floor: a soft band under the line ---- */
+    const floor = ctx.createLinearGradient(0, botY - 20, 0, botY + 46);
+    floor.addColorStop(0, 'rgba(226,164,190,0)');
+    floor.addColorStop(.5, 'rgba(214,140,174,.34)');
+    floor.addColorStop(1, 'rgba(214,140,174,0)');
+    ctx.fillStyle = floor;
+    ctx.fillRect(lineX0 - 70, botY - 24, lineLen + 140, 74);
+
+    /* ---- the sill hairline ---- */
+    ctx.strokeStyle = 'rgba(112,88,120,.34)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(lineX0 - 40, botY + 0.5);
+    ctx.lineTo(lineX0 + lineLen + 40, botY + 0.5);
+    ctx.stroke();
+
+    /* ---- a faint lintel above, so the jamb reads as a doorway ---- */
+    ctx.strokeStyle = 'rgba(125,100,134,.12)';
+    ctx.setLineDash([2, 6]);
+    ctx.beginPath();
+    ctx.moveTo(lineX0 - 40, topY - 26);
+    ctx.lineTo(lineX0 + lineLen + 40, topY - 26);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    /* ---- the two jamb posts ---- */
+    for (const i of [0, N - 1]){
+      const p = P[i];
+      const ax = lineX0 + i * spacing;
+      const pw = spacing * 0.78;
+      ctx.save();
+      ctx.translate(ax, botY);
+      ctx.rotate(p.theta);
+
+      ctx.fillStyle = 'rgba(125,100,134,.42)';
+      ctx.beginPath();
+      roundRect(ctx, -pw / 2, -h - 18, pw, h + 18, 2.5);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255,247,250,.62)';
+      ctx.beginPath();
+      roundRect(ctx, -pw / 2 + 2, -h - 14, pw / 2 - 3, h + 8, 1.5);
+      ctx.fill();
+
+      // the post cap
+      ctx.fillStyle = 'rgba(125,100,134,.55)';
+      ctx.beginPath();
+      roundRect(ctx, -pw / 2 - 3, -h - 24, pw + 6, 8, 3);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    /* ---- the planks ---- */
+    for (let i = 1; i < N - 1; i++){
+      const p = P[i];
+      const ax = lineX0 + i * spacing;
+      const w = spacing * 0.44;
+
+      // fall glow, under everything
+      if (p.glow > 0.03){
+        const rg = ctx.createRadialGradient(ax, botY - h * 0.5, 3, ax, botY - h * 0.5, h * 0.75);
+        rg.addColorStop(0, 'rgba(247,185,85,' + (0.30 * p.glow).toFixed(3) + ')');
+        rg.addColorStop(1, 'rgba(247,185,85,0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(ax, botY - h * 0.5, h * 0.75, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.save();
+      ctx.translate(ax, botY);
+      ctx.rotate(p.theta);
+
+      // footprint shadow
+      ctx.fillStyle = 'rgba(150,92,124,.22)';
+      ctx.beginPath();
+      roundRect(ctx, -w / 2 - 1.4, -h + 2, w + 2.8, h - 2, 2.5);
+      ctx.fill();
+
+      // the painted face
+      const body = ctx.createLinearGradient(-w / 2, -h, w / 2, 0);
+      body.addColorStop(0, '#ffffff');
+      body.addColorStop(.5, p.fallen ? '#ffe3ea' : '#fff2f6');
+      body.addColorStop(1, p.fallen ? '#efb4c8' : '#e7b0c6');
+      ctx.fillStyle = body;
+      ctx.beginPath();
+      roundRect(ctx, -w / 2, -h, w, h - 3, 2);
+      ctx.fill();
+
+      // the lit edge
+      ctx.fillStyle = 'rgba(255,255,255,.55)';
+      ctx.beginPath();
+      roundRect(ctx, -w / 2 + 1.6, -h + 3, w / 2 - 2.6, h - 9, 1.4);
+      ctx.fill();
+
+      // the shaded edge
+      ctx.fillStyle = 'rgba(160,100,132,.34)';
+      ctx.beginPath();
+      roundRect(ctx, w / 2 - 2.4, -h + 2, 2.4, h - 5, 1);
+      ctx.fill();
+
+      // and a hard ink outline so the plank reads as an object at rest
+      ctx.strokeStyle = 'rgba(120,84,110,.30)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      roundRect(ctx, -w / 2, -h, w, h - 3, 2);
+      ctx.stroke();
+
+      // one grain line and one pip: it is a made object, not a rectangle
+      ctx.strokeStyle = 'rgba(125,100,134,.16)';
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      const gy = -h + 12 + (h - 26) * (0.35 + 0.4 * p.phase);
+      ctx.moveTo(-w * 0.16, -h + 11);
+      ctx.quadraticCurveTo(w * 0.05, gy, w * 0.15, -h + 11 + (h - 26) * 0.7 * p.phase);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(125,100,134,.38)';
+      ctx.beginPath();
+      ctx.arc(0, -h + 12, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+      if (p.phase > 0.55){
+        ctx.beginPath();
+        ctx.arc(0, -h + 19, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // the granted spark: a butter tick near the top, only while the
+      // budget is live — the one place a plank knows it was paid for
+      if (p.granted && !p.fallen){
+        ctx.fillStyle = 'rgba(247,185,85,.85)';
+        ctx.beginPath();
+        ctx.arc(0, -h + 5.5, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+
+      // a wake mark at the anchor once fallen
+      if (p.fallen){
+        const a = Math.min(1, p.age * 5);
+        ctx.strokeStyle = 'rgba(232,137,159,' + (0.40 * (1 - a * 0.55)).toFixed(3) + ')';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(ax, botY + 3);
+        ctx.lineTo(ax + p.bias * 4 * a, botY + 10);
+        ctx.stroke();
+      }
+    }
+
+    /* ---- the leading edge of the grant, while it is live ---- */
+    if (cascade && cascade.reach > 0){
+      const ex = lineX0 + cascade.until * spacing;
+      const pulse = 0.5 + 0.5 * Math.sin(clock * 7.2);
+      ctx.strokeStyle = 'rgba(247,185,85,' + (0.30 + 0.34 * pulse).toFixed(3) + ')';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.moveTo(ex, topY - 14);
+      ctx.lineTo(ex, botY + 14);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    /* ---- the pointer: a thread from hand to the line ---- */
+    if (holding && pointer.y < botY){
+      const px = pointer.x;
+      if (px > lineX0 - 40 && px < lineX0 + lineLen + 40){
+        ctx.strokeStyle = 'rgba(125,100,134,.16)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(px, pointer.y);
+        ctx.lineTo(px, botY);
+        ctx.stroke();
+      }
+    }
+
+    drawDust();
+  }
+
+  function drawDust(){
+    for (const d of dust){
+      d.p += 0.016 * 0.8;
+      d.x += d.vx * 0.016;
+      d.y += d.vy * 0.016 + Math.sin(d.p) * 0.9;
+      if (d.x < -12) d.x = W + 12;
+      if (d.x > W + 12) d.x = -12;
+      if (d.y < -12) d.y = H + 12;
+      if (d.y > H + 12) d.y = -12;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,' + d.a.toFixed(3) + ')';
+      ctx.fill();
+    }
+  }
+
+  /* ================================================================== */
+  /*  INPUT                                                              */
+  /* ================================================================== */
+
+  const pointer = { x: W / 2, y: H / 2 };
+
+  function toDesign(cx, cy){
+    const r = cvs.getBoundingClientRect();
+    return {
+      x: (cx - r.left - ox) / scale,
+      y: (cy - r.top - oy) / scale,
+    };
+  }
+
+  function startPlankFor(x){
+    // the plank nearest the pointer, but it must be standing or near-upright
+    // (you can't knock a plank that already fell — the line is born fresh)
+    let best = -1, bd = 1e9;
+    for (let i = 1; i < N - 1; i++){
+      if (P[i].fallen) continue;
+      const d = Math.abs((lineX0 + i * spacing) - x);
+      if (d < bd && Math.abs(P[i].theta) < 0.35){ bd = d; best = i; }
+    }
+    if (best === -1){
+      for (let i = 1; i < N - 1; i++){
+        if (P[i].fallen) continue;
+        const d = Math.abs((lineX0 + i * spacing) - x);
+        if (d < bd){ bd = d; best = i; }
+      }
+    }
+    return best === -1 ? 1 : best;
+  }
+
+  function onDown(e){
+    if (rebuild) return;                 // the line is standing itself up
+    if (e.target.closest && e.target.closest('canvas') === null && e.target !== document.body) return;
+    const pt = toDesign(e.clientX, e.clientY);
+    pointer.x = pt.x; pointer.y = pt.y;
+    holding = true;
+    holdT = 0;
+    holdStart = performance.now();
+    elHint.classList.remove('on');
+    lastRelease = null;
+  }
+
+  function onMove(e){
+    const pt = toDesign(e.clientX, e.clientY);
+    pointer.x = pt.x; pointer.y = pt.y;
+  }
+
+  function onUp(e){
+    if (!holding) return;
+    holding = false;
+    const pt = toDesign(e.clientX, e.clientY);
+    const reach = reachFor(holdT);
+    const start = startPlankFor(pointer.x);
+    lastRelease = { reach, t: performance.now() };
+    beginCascade(start, reach);
+    void e; void pt;
+  }
+
+  function onKey(e){
+    if (e.key === 'r' || e.key === 'R'){
+      build();
+      passes = 0;
+      cascade = null; rebuild = null; holding = false;
+      lastRelease = null;
+      proseIdx = -1;
+      setProse(0);
+      elPast.textContent = '0';
+      elFallen.textContent = '0 / ' + PLANKS;
+      elStand.textContent = String(PLANKS);
+      elReach.textContent = '—';
+      elBarFill.style.width = '0%';
+    }
+  }
+
+  cvs.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  window.addEventListener('keydown', onKey);
+  window.addEventListener('resize', resize);
+
+  /* ================================================================== */
+  /*  LOOP                                                               */
+  /* ================================================================== */
+
+  let last = performance.now();
+
+  function frame(now){
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    clock += dt;
+
+    if (holding) holdT = (now - holdStart) / 1000;
+
+    stepCascade(dt);
+    stepRebuild(dt);
+
+    // ---- settle → rebuild ----
+    if (!holding && !rebuild && !cascade){
+      let any = false;
+      for (let i = 1; i < N - 1; i++){
+        if (P[i].fallen || Math.abs(P[i].theta) > 0.06) { any = true; break; }
+      }
+      if (any){
+        settle += dt;
+        if (settle > 1.05){
+          startRebuild();
+          settle = 0;
+        }
+      } else {
+        settle = 0;
+      }
+    }
+
+    // ---- HUD ----
+    let fallen = 0, standing = 0;
+    for (let i = 1; i < N - 1; i++){
+      if (P[i].fallen) fallen++; else standing++;
+    }
+    elFallen.textContent = fallen + ' / ' + PLANKS;
+    elStand.textContent = String(standing);
+
+    if (holding){
+      const r = reachFor(holdT);
+      elReach.textContent = r + ' / ' + MAX_REACH;
+      elBarFill.style.width = (r / MAX_REACH * 100).toFixed(1) + '%';
+    } else if (lastRelease && (now - lastRelease.t) < RELASE_GRAVE * 1000){
+      elReach.textContent = lastRelease.reach + ' / ' + MAX_REACH;
+      elBarFill.style.width = (lastRelease.reach / MAX_REACH * 100).toFixed(1) + '%';
+    } else {
+      elReach.textContent = '—';
+      elBarFill.style.width = '0%';
+    }
+
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  /* ================================================================== */
+  /*  BOOT                                                               */
+  /* ================================================================== */
+
+  resize();
+  build();
+  setProse(0);
+  proseIdx = 0;
+  elFallen.textContent = '0 / ' + PLANKS;
+  elStand.textContent = String(PLANKS);
+  elPast.textContent = '0';
+  elReach.textContent = '—';
+  setTimeout(() => { elHint.classList.add('on'); }, 700);
+  requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>
