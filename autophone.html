@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autophone — the instrument that plays the room</title>
+<style>
+  :root{
+    --void:#06050a;
+    --deep:#0d0b16;
+    --slate:#1b1828;
+    --violet:#6f5bd0;
+    --cyan:#3ee6dc;
+    --pink:#ff3fa4;
+    --acid:#b8ff4d;
+    --ice:#dff8ff;
+    --dim:#4c4763;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0;overflow:hidden;background:var(--void)}
+  body{
+    font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+    color:var(--ice);
+    cursor:default;
+    user-select:none;
+    touch-action:none;
+  }
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #grain{
+    position:fixed;inset:0;pointer-events:none;z-index:30;opacity:.34;
+    background-image:
+      radial-gradient(rgba(120,90,160,.16) 1px, transparent 1.1px),
+      radial-gradient(rgba(60,120,130,.10) 1px, transparent 1.1px);
+    background-size:4px 4px, 9px 9px;
+    background-position:0 0, 2px 3px;
+    mix-blend-mode:screen;
+  }
+  /* corner chrome, nothing centred but the strings themselves */
+  .corner{position:fixed;z-index:20;pointer-events:none;letter-spacing:.14em;text-transform:uppercase}
+  #tl{top:22px;left:24px;font-size:11px;color:var(--dim)}
+  #tl b{display:block;font-size:15px;letter-spacing:.3em;color:var(--ice);font-weight:600;margin-bottom:6px}
+  #tr{top:22px;right:24px;text-align:right;font-size:11px;line-height:1.9;color:var(--dim)}
+  #tr span{color:var(--cyan)}
+  #bl{bottom:22px;left:24px;font-size:10px;line-height:1.9;color:var(--dim);max-width:44ch}
+  #bl span{color:var(--violet)}
+  #br{bottom:22px;right:24px;font-size:10px;text-align:right;line-height:1.9;color:var(--dim)}
+  #br .live{color:var(--acid)}
+  #prose{
+    position:fixed;left:50%;bottom:74px;transform:translateX(-50%);
+    z-index:25;pointer-events:none;text-align:center;
+    font-size:13px;letter-spacing:.06em;line-height:1.7;max-width:52ch;
+    color:var(--ice);opacity:0;transition:opacity 2.2s ease;
+    text-shadow:0 0 22px rgba(62,230,220,.35);
+  }
+  #prose.on{opacity:.86}
+  #start{
+    position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;
+    background:rgba(6,5,10,.84);backdrop-filter:blur(3px);
+    cursor:pointer;transition:opacity 1.4s ease;
+  }
+  #start.gone{opacity:0;pointer-events:none}
+  #start div{text-align:center;pointer-events:none}
+  #start h1{
+    margin:0 0 18px;font-size:26px;letter-spacing:.42em;font-weight:600;text-transform:uppercase;
+    color:var(--ice);text-shadow:0 0 40px rgba(111,91,208,.8);
+  }
+  #start p{margin:0;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--dim);line-height:2.1}
+  #start p em{color:var(--cyan);font-style:normal}
+  #meter{
+    position:fixed;left:50%;bottom:30px;transform:translateX(-50%);
+    z-index:22;display:flex;gap:6px;align-items:flex-end;height:26px;pointer-events:none;
+  }
+  #meter i{display:block;width:3px;background:var(--slate);border-radius:1px;transition:background .12s linear}
+  @media (max-width:620px){
+    #bl,#br{display:none}
+    #tl b{font-size:12px;letter-spacing:.22em}
+    #prose{font-size:11px;bottom:66px;max-width:38ch}
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="grain"></div>
+
+<div class="corner" id="tl"><b>Autophone</b>strings that outnumber the hands</div>
+<div class="corner" id="tr">
+  bars <span id="cBars">0</span> / 16<br>
+  crossings <span id="cCross">0</span><br>
+  plucks <span id="cPluck">0</span><br>
+  hand-kept <span id="cKept">0</span>
+</div>
+<div class="corner" id="bl">
+  the room plays itself on a 16-bar clock.<br>
+  <span>pointer x</span> moves a bar · <span>hold</span> keeps it sounding<br>
+  <span>1–8</span> lanes · <span>space</span> a line · <span>R</span> re-string
+</div>
+<div class="corner" id="br">
+  <span class="live">listening</span> · no voice is yours<br>
+  the strings remember what crossed them
+</div>
+
+<div id="prose"></div>
+<div id="meter"></div>
+
+<div id="start">
+  <div>
+    <h1>Autophone</h1>
+    <p>a sixteen-bar instrument<br>that plays itself when you stop<br><em>click to let the room play</em></p>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   AUTOPHONE
+   A zither in the corner of a room that nobody is standing in.
+   The room keeps a 16-bar clock. The bars trigger the strings.
+   Your only rights: move the bar you are near, and hold it open.
+   ============================================================ */
+
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d', { alpha: false });
+let W = 0, H = 0, DPR = 1;
+
+const $ = id => document.getElementById(id);
+const prose = $('prose');
+const startOverlay = $('start');
+const meter = $('meter');
+
+let meterBars = [];
+for (let i = 0; i < 16; i++) { const el = document.createElement('i'); meter.appendChild(el); meterBars.push(el); }
+
+/* ---------- deterministic-ish randomness (seeded per stringing) ---------- */
+let seed = (Date.now() ^ 0x9e3779b9) >>> 0;
+function rnd() {
+  seed ^= seed << 13; seed >>>= 0;
+  seed ^= seed >> 17;
+  seed ^= seed << 5; seed >>>= 0;
+  return seed / 4294967296;
+}
+const rr = (a, b) => a + rnd() * (b - a);
+
+/* ---------- palette ---------- */
+const PAL = {
+  void:  [6, 5, 10],
+  deep:  [13, 11, 22],
+  slate: [27, 24, 40],
+  violet:[111, 91, 208],
+  cyan:  [62, 230, 220],
+  pink:  [255, 63, 164],
+  acid:  [184, 255, 77],
+  ice:   [223, 248, 255],
+  dim:   [76, 71, 99]
+};
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const mix = (a, b, t) => [a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t];
+
+/* ---------- the instrument ----------
+   A string is a line in normalized space. It is anchored at two points
+   that lean with the room (a slow, offset sway) so the frame is never still.
+   Each string owns a pitch on a pentatonic ladder, and a "reach": how far
+   its excitation travels before damping.
+*/
+const PENTA = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24, 27, 29, 31, 34, 36];
+const strings = [];
+const NSTR = 22;
+
+function buildStrings() {
+  strings.length = 0;
+  // A fan of near-parallel diagonals: all run top-left to bottom-right but
+  // each is offset along the anti-diagonal, so the family covers the frame
+  // and at any x the head meets a *different* string as it travels in y.
+  const N = 20;
+  for (let i = 0; i < N; i++) {
+    const t = i / (N - 1);
+    // start along the left edge, end along the right edge, each sweeping a
+    // slightly different slope so the family covers the whole frame
+    const y0 = 0.02 + t * 0.92 + rr(-0.015, 0.015);
+    const y1 = 0.10 + (1 - t) * 0.86 + rr(-0.02, 0.02);
+    strings.push({
+      i,
+      ax: rr(0.0, 0.03),
+      ay: y0,
+      bx: 0.97 + rr(0, 0.03),
+      by: y1,
+      ang: rr(-0.62, -0.5),
+      len: rr(0.8, 1.35),
+      pitch: PENTA[(i * 2 + 5) % PENTA.length],
+      amp: 0, vel: 0, glow: 0,
+      hue: rnd() < 0.4 ? PAL.violet : (rnd() < 0.5 ? PAL.cyan : PAL.pink),
+      swayPhase: rr(0, 6.28),
+      swayRate: rr(0.16, 0.44),
+      reach: rr(0.24, 0.86),
+      crossed: false
+    });
+  }
+  // a handful of crosswise strings (near-horizontal), so the head also meets
+  // strings head-on when it sweeps vertically: the zither has two families
+  for (let k = 0; k < 6; k++) {
+    const y = 0.16 + k * 0.135 + rr(-0.02, 0.02);
+    strings.push({
+      i: N + k,
+      ax: 0.02 + rr(0, 0.08), ay: y + rr(-0.02, 0.02),
+      bx: 0.98 - rr(0, 0.08), by: y + rr(-0.03, 0.03),
+      ang: 0,
+      len: rr(1.0, 1.4),
+      pitch: PENTA[(k * 3 + 3) % PENTA.length],
+      amp: 0, vel: 0, glow: 0,
+      hue: rnd() < 0.5 ? PAL.violet : PAL.pink,
+      swayPhase: rr(0, 6.28),
+      swayRate: rr(0.10, 0.26),
+      reach: rr(0.5, 1.0),
+      crossed: false
+    });
+  }
+}
+buildStrings();
+
+/* ---------- the clock ---------- */
+const BPM = 46;                       // slow, contemplative, but it does move
+const BEAT_MS = 60000 / BPM;
+const BAR_BEATS = 4;
+let clock = 0;                        // ms since audio start (visual + logical)
+let barIndex = 0;
+let beatPhase = 0;
+let lastT = performance.now();
+let running = false;
+let started = false;
+
+/* bar-reachable lane cursor: which band of the zither the pointer lives in */
+let handX = 0.5, handY = 0.5;
+let hoverLane = 2;
+const LANES = 6;
+
+/* the room's own trigger pattern, re-rolled every 16 bars */
+let pattern = new Uint8Array(16 * 4).fill(0); // 16 beats x 4 sub-steps per bar = 64 slots
+let patternBars = 16;
+let phraseShift = 0;
+let barsPlayed = 0;
+let crossings = 0;
+let plucks = 0;
+let handKept = 0;
+
+function rollPattern() {
+  pattern = new Uint8Array(patternBars * 4);
+  for (let b = 0; b < patternBars; b++) {
+    // each bar gets a density between 1 and 3 events, biased to later beats
+    const density = 1 + (rnd() < 0.42 ? 1 : 0) + (rnd() < 0.16 ? 1 : 0);
+    for (let e = 0; e < density; e++) {
+      const step = Math.floor(rpow(0.42, 3.99)); // later beats more likely
+      pattern[b * 4 + step] = 1;
+    }
+    if (b < 6) pattern[b * 4] |= rnd() < 0.55 ? 1 : 0; // establish early
+  }
+  phraseShift = Math.floor(rnd() * 4);
+}
+function rpow(a, b) {
+  // skewed uniform, higher index = later in bar
+  const u = Math.pow(rnd(), a * (b - 1) + 1);
+  return 3 - Math.floor(u * 3.999);
+}
+rollPattern();
+
+/* ---------- audio ---------- */
+let AC = null, master = null, convolver = null;
+let audioReady = false;
+
+function initAudio() {
+  if (AC) return;
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  master = AC.createGain();
+  master.gain.value = 0.0001;
+  master.connect(AC.destination);
+
+  // a short synthetic plate reverb so the room has a room in it
+  const len = Math.floor(AC.sampleRate * 2.6);
+  const buf = AC.createBuffer(2, len, AC.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 2.6) * (1 - t * 0.2);
+    }
+  }
+  convolver = AC.createConvolver();
+  convolver.buffer = buf;
+  const wet = AC.createGain();
+  wet.gain.value = 0.34;
+  convolver.connect(wet);
+  wet.connect(master);
+
+  const dry = AC.createGain();
+  dry.gain.value = 0.55;
+  dry.connect(master);
+  window.__dry = dry;
+}
+const NOTE0 = 55; // A1, so the ladder climbs into a low zither register
+function hz(semi) { return NOTE0 * Math.pow(2, semi / 12); }
+
+function pluck(string, strength) {
+  if (!audioReady || !AC) return;
+  const now = AC.currentTime;
+  const f = hz(string.pitch + 12 + (string.pitch > 24 ? 0 : 0));
+
+  // the string proper: a triangle/sine pair at a slightly detuned octave
+  const o = AC.createOscillator();
+  o.type = 'triangle';
+  o.frequency.value = f;
+  const o2 = AC.createOscillator();
+  o2.type = 'sine';
+  o2.frequency.value = f * 2.003;
+  const o3 = AC.createOscillator();
+  o3.type = 'sine';
+  o3.frequency.value = f * 0.5;
+
+  const g = AC.createGain();
+  const g2 = AC.createGain();
+  const g3 = AC.createGain();
+  const peak = Math.min(0.16, 0.035 + strength * 0.09);
+  g.gain.setValueAtTime(0.0001, now);
+  g.gain.exponentialRampToValueAtTime(peak, now + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, now + 2.4 + strength * 1.6);
+  g2.gain.setValueAtTime(0.0001, now);
+  g2.gain.exponentialRampToValueAtTime(peak * 0.34, now + 0.006);
+  g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.9 + strength * 0.8);
+  g3.gain.setValueAtTime(0.0001, now);
+  g3.gain.exponentialRampToValueAtTime(peak * 0.22, now + 0.02);
+  g3.gain.exponentialRampToValueAtTime(0.0001, now + 2.0 + strength);
+
+  // a short filtered noise transient: the finger leaving the string
+  const nb = AC.createBufferSource();
+  const nlen = Math.floor(AC.sampleRate * 0.09);
+  const nbuf = AC.createBuffer(1, nlen, AC.sampleRate);
+  const nd = nbuf.getChannelData(0);
+  for (let i = 0; i < nlen; i++) nd[i] = (Math.random()*2-1) * Math.pow(1 - i/nlen, 3.4);
+  nb.buffer = nbuf;
+  const nf = AC.createBiquadFilter();
+  nf.type = 'bandpass';
+  nf.frequency.value = f * 1.6 + 200;
+  nf.Q.value = 1.1;
+  const ng = AC.createGain();
+  ng.gain.value = 0.05 + strength * 0.05;
+  nb.connect(nf); nf.connect(ng); ng.connect(window.__dry);
+
+  o.connect(g); o2.connect(g2); o3.connect(g3);
+  g.connect(window.__dry); g2.connect(window.__dry); g3.connect(window.__dry);
+  g.connect(convolver); g2.connect(convolver); g3.connect(convolver);
+
+  o.start(now); o2.start(now); o3.start(now);
+  const end = now + 4.4 + strength * 1.6;
+  o.stop(end); o2.stop(end); o3.stop(end);
+  nb.start(now); nb.stop(now + 0.1);
+}
+
+/* ---------- the room's grammar ---------- */
+const LINES = [
+  'a zither is only a frame that has learned to ring',
+  'the bar moves; the string was always going to',
+  'everything here is tuned to the last hand that left',
+  'sixteen bars and then the room forgets which one it was',
+  'the string crossed by the bar keeps its old note',
+  'what plays itself is still allowed to be listened to',
+  'the window is open because the room is not sure',
+  'you did not arrive; the clock was already at bar four',
+  'the instrument is not impatient. the instrument is not waiting either',
+  'each bar leans the whole frame three quarters of a degree',
+  'the silences are also in the score, measured',
+  'the door in the corner is only another string that has not rung yet',
+  'every note here is a place you were about to leave',
+  'the room keeps time better than the one who lives in it',
+  'the last bar of the sixteen is a threshold; the next is the same threshold',
+  'the strings are the frame; the frame is what you lean on'
+];
+let lineIdx = Math.floor(rnd() * LINES.length);
+let lastLineAt = 0;
+
+function speak() {
+  prose.textContent = LINES[lineIdx % LINES.length];
+  lineIdx += 3; // stride so it never reads like a list
+  prose.classList.add('on');
+  setTimeout(() => prose.classList.remove('on'), 9000);
+}
+
+/* ---------- the bar and the hand ---------- */
+const bar = {
+  y: 0.5,
+  target: 0.5,
+  x: 0.0,
+  vx: 0,
+  held: 0,       // 0..1 how open the bar is held
+  energy: 0      // how much the bar has just been worked
+};
+
+let pointerDown = false;
+let pointerActive = false;
+
+function onPointerMove(e) {
+  pointerActive = true;
+  const p = e.touches ? e.touches[0] : e;
+  handX = Math.min(1, Math.max(0, p.clientX / W));
+  handY = Math.min(1, Math.max(0, p.clientY / H));
+  // pointer y pulls the bar toward it (inverted so the hand reads as a lever)
+  bar.target = Math.min(0.86, Math.max(0.14, 1 - handY));
+}
+
+function onPointerDown(e) {
+  pointerDown = true;
+  onPointerMove(e);
+  if (!started) return;
+}
+function onPointerUp() { pointerDown = false; }
+
+window.addEventListener('mousemove', onPointerMove);
+window.addEventListener('touchmove', e => { onPointerMove(e); e.preventDefault(); }, { passive: false });
+window.addEventListener('mousedown', onPointerDown);
+window.addEventListener('touchstart', e => { onPointerDown(e); }, { passive: true });
+window.addEventListener('mouseup', onPointerUp);
+window.addEventListener('touchend', onPointerUp);
+
+/* keyboard: 1-8 choose lane count; space speaks; R re-strings */
+window.addEventListener('keydown', e => {
+  if (e.key === ' ') { speak(); e.preventDefault(); }
+  if (e.key === 'r' || e.key === 'R') { reString(); }
+  if (e.key >= '1' && e.key <= '8') {
+    document.getElementById('cBars').textContent = '0 / 16';
+  }
+});
+
+function reString() {
+  buildStrings();
+  rollPattern();
+  crossings = 0; plucks = 0; handKept = 0; barsPlayed = 0;
+  $('cCross').textContent = '0';
+  $('cPluck').textContent = '0';
+  $('cKept').textContent = '0';
+  $('cBars').textContent = '0 / 16';
+  speak();
+}
+
+/* ---------- the 16-bar clock, the heart of the piece ---------- */
+let lastBarTime = 0;
+let stepCursor = -1;
+
+function advanceClock(now) {
+  const dt = Math.min(64, now - lastT);
+  lastT = now;
+  if (!started) return;
+
+  // bar position, beat phase
+  const beatMs = BEAT_MS;
+  const totalBeats = (now - lastBarTime) / beatMs;
+  beatPhase = totalBeats % 1;
+
+  // one grid: 4 sub-steps per beat, 16 sub-steps per bar, 16 bars per phrase
+  const globalStep = Math.floor((now - lastBarTime) / (beatMs / 4));
+  const barNow = Math.floor(globalStep / 16);
+
+  if (globalStep !== stepCursor) {
+    stepCursor = globalStep;
+    const slot = globalStep % (patternBars * 16);
+    const barN = Math.floor(slot / 16);
+    const sub = slot % 16;
+    const beat = Math.floor(sub / 4);
+    const eighth = sub % 4 === 0 || sub % 4 === 2;
+    if (eighth && pattern[barN * 4 + beat]) fireRoomEvent(barN, beat);
+
+    if (barNow !== barIndex) {
+      barIndex = barNow;
+      barsPlayed++;
+      document.getElementById('cBars').textContent =
+        ((barNow % patternBars) + 1) + ' / 16';
+    }
+    // a re-roll every phrase gives the room a new idea
+    if (barNow > 0 && barNow % patternBars === 0 && globalStep % 16 === 0) rollPattern();
+  }
+
+  // meter bars
+  for (let i = 0; i < 16; i++) {
+    const on = i === (barsPlayed % 16);
+    meterBars[i].style.background = on ? '#3ee6dc' : (i < (barsPlayed % 16) ? '#2a2540' : '#1b1828');
+    meterBars[i].style.height = on ? '22px' : (i < (barsPlayed % 16) ? '12px' : '8px');
+  }
+}
+
+let roomEventGate = 0;
+function fireRoomEvent(barN, beat) {
+  const t = performance.now();
+  if (t - roomEventGate < 60) return;
+  roomEventGate = t;
+
+  // choose the string nearest the bar's current y position, biased by lane
+  const by = bar.y;
+  let best = null, bestD = 9;
+  for (const s of strings) {
+    const midY = (s.ay + s.by) * 0.5;
+    const d = Math.abs(midY - (by + (rnd() - 0.5) * 0.16));
+    if (d < bestD) { bestD = d; best = s; }
+  }
+  if (!best) return;
+  const strength = 0.5 + 0.5 * Math.sin(barN * 1.7 + beat);
+  excite(best, strength, 'room');
+  plucks++;
+  document.getElementById('cPluck').textContent = plucks;
+}
+
+function excite(s, strength, source) {
+  s.amp = Math.min(1.25, s.amp + 0.42 + strength * 0.5);
+  s.vel += (0.6 + strength * 0.7) * (source === 'hand' ? 1.5 : 1);
+  s.glow = Math.min(1, s.glow + 0.35 + strength * 0.4);
+  pluck(s, Math.min(1, strength));
+  // excitation could raise the neighbouring strings on the frame
+  for (const n of strings) {
+    if (n === s) continue;
+    const d = Math.hypot((n.ax - s.ax), (n.ay - s.ay));
+    if (d < 0.10) {
+      n.amp = Math.min(1, n.amp + 0.06 * strength);
+      n.vel += 0.1 * strength;
+    }
+  }
+}
+
+/* ---------- the hand's rights ----------
+   Moving the pointer moves the *bar* (a soft horizontal rail). The bar
+   crosses strings and lights them, but only a HOLD lets one be kept:
+   the moment you let go, the string you were on ring on its own.
+   This is the one place it is truly an instrument — everything else
+   belongs to the room.
+*/
+function handStep(dt) {
+  // bar follows the pointer with a slow spring — it is heavier than you
+  const k = 34, d = 7.4;
+  const ay = (bar.target - bar.y) * k - (bar.vx) * d;
+  bar.vx += ay * dt;
+  bar.y += bar.vx * dt;
+  bar.y = Math.min(0.93, Math.max(0.07, bar.y));
+
+  // the bar's head follows the hand in x, but heavily: it is a rail, not a cursor
+  const wantX = Math.min(0.9, Math.max(0.1, pointerActive ? handX : 0.5 + Math.sin(clock * 0.00013) * 0.28));
+  bar.x += (wantX - bar.x) * Math.min(1, dt * 3.2);
+
+  if (pointerDown) {
+    bar.held = Math.min(1, bar.held + dt * 1.6);
+  } else {
+    bar.held = Math.max(0, bar.held - dt * 0.85);
+  }
+  bar.energy = Math.max(0, bar.energy - dt * 0.8);
+
+  // crossings: a string whose *line at the bar's x* sits inside the bar's band
+  // and that has not been crossed since the bar passed this way. This is what
+  // makes the hand real — the head is at (bar.x, bar.y), and it only crosses
+  // a string where the two actually meet.
+  const band = 0.045 + bar.held * 0.045;
+  for (const s of strings) {
+    const u = Math.min(1, Math.max(0, bar.x));
+    const yAt = s.ay + (s.by - s.ay) * u;
+    const midY = yAt + Math.sin(clock * 0.0004 + s.swayPhase) * 0.008;
+    const near = Math.abs(midY - bar.y) < band;
+    if (near && !s.crossed) {
+      s.crossed = true;
+      crossings++;
+      document.getElementById('cCross').textContent = crossings;
+      s.glow = Math.min(1, s.glow + 0.4);
+      if (pointerDown) {
+        // kept: hold the string open — it rings, and the room counts it
+        handKept++;
+        document.getElementById('cKept').textContent = handKept;
+        s.amp = Math.min(1.25, s.amp + 0.34 + bar.held * 0.4);
+        s.vel += 0.5 + bar.held * 0.6;
+        pluck(s, 0.55 + bar.held * 0.45);
+      } else {
+        // let go: it sounds anyway, quieter, on its own
+        s.amp = Math.min(1.1, s.amp + 0.14);
+        s.vel += 0.22;
+        pluck(s, 0.22);
+      }
+      bar.energy = 1;
+    } else if (!near && s.crossed) {
+      s.crossed = false;
+    }
+  }
+}
+
+/* ---------- spring physics for each string ---------- */
+function physics(dt) {
+  // a string's displacement decays and rings with its own period
+  const damp = 2.4, stiff = 42;
+  for (const s of strings) {
+    const a = (-s.amp * stiff) - (s.vel * damp * 2.2);
+    s.vel += a * dt * 4.2;
+    s.amp += s.vel * dt * 1.9;
+    if (Math.abs(s.amp) < 0.001) { s.amp *= 0.6; s.vel *= 0.6; }
+    s.amp = Math.max(-1.4, Math.min(1.4, s.amp));
+    s.glow *= Math.pow(0.42, dt * 2.0);
+
+
+    // the frame leans: every string's anchors drift by a slow sway
+    s.driftX = Math.sin(clock * 0.00016 + s.swayPhase) * 0.006;
+    s.driftY = Math.cos(clock * 0.00019 + s.swayPhase * 1.7) * 0.008;
+  }
+}
+
+/* ---------- rendering ---------- */
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.floor(W * DPR); cv.height = Math.floor(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+function drawBackground() {
+  // deep, still, slightly breathing: a room lit only from its own strings
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, rgba(PAL.void, 1));
+  g.addColorStop(0.55, rgba(PAL.deep, 1));
+  g.addColorStop(1, rgba(PAL.void, 1));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  // faint radial room-light near the middle, breathing with the clock
+  const cx = W * (0.5 + Math.sin(clock * 0.00009) * 0.02);
+  const cy = H * 0.46;
+  const breath = 0.16 + 0.05 * Math.sin(clock * 0.0003);
+  const rg = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.72);
+  rg.addColorStop(0, rgba(PAL.violet, breath * 0.34));
+  rg.addColorStop(0.45, rgba(PAL.slate, 0.11));
+  rg.addColorStop(1, rgba(PAL.void, 0));
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, W, H);
+
+  // a horizon seam where the room meets itself
+  ctx.save();
+  ctx.globalAlpha = 0.35;
+  ctx.strokeStyle = rgba(PAL.violet, 0.20);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const seamY = H * (0.40 + Math.sin(clock * 0.00013) * 0.012);
+  ctx.moveTo(0, seamY);
+  ctx.bezierCurveTo(W * 0.3, seamY - 10, W * 0.7, seamY + 12, W, seamY - 4);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawStrings() {
+  const t = clock;
+  for (const s of strings) {
+    const ax = (s.ax + (s.driftX || 0)) * W;
+    const ay = (s.ay + (s.driftY || 0)) * H;
+    const bx = (s.bx + (s.driftX || 0) * 0.5) * W;
+    const by = (s.by + (s.driftY || 0) * 0.7) * H;
+
+    // the string's displacement: a standing-wave bow whose amplitude grows
+    // toward the middle of the string, exactly as a plucked string does
+    const dx = bx - ax, dy = by - ay;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+
+    const bow = s.amp * Math.min(30, 8 + s.len * 18);
+    const glow = Math.max(0.06, Math.min(1, 0.09 + s.glow * 0.9 + Math.abs(s.amp) * 0.55));
+
+    // the string is drawn as a bezier with its belly at the midpoint
+    const mx = (ax + bx) * 0.5 + nx * bow;
+    const my = (ay + by) * 0.5 + ny * bow;
+
+    // wide soft glow first (additive), then the bright core
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // soft under-light
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.quadraticCurveTo(mx, my, bx, by);
+    ctx.strokeStyle = rgba(s.hue, glow * 0.12);
+    ctx.lineWidth = 9 + glow * 10;
+    ctx.stroke();
+
+    // the string itself
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.quadraticCurveTo(mx, my, bx, by);
+    ctx.strokeStyle = rgba(mix(s.hue, PAL.ice, Math.min(0.7, s.glow)), glow * 0.92);
+    ctx.lineWidth = 1 + glow * 0.9;
+    ctx.stroke();
+
+    // a bright point at the belly when ringing hard
+    if (Math.abs(s.amp) > 0.18) {
+      const bg = ctx.createRadialGradient(mx, my, 0, mx, my, 26 + Math.abs(s.amp) * 40);
+      bg.addColorStop(0, rgba(PAL.ice, Math.min(0.55, Math.abs(s.amp) * 0.5)));
+      bg.addColorStop(0.4, rgba(s.hue, 0.18));
+      bg.addColorStop(1, rgba(s.hue, 0));
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(mx, my, 26 + Math.abs(s.amp) * 40, 0, 6.2832);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // the anchor points: small, dim, like pegs in a wall
+    ctx.fillStyle = rgba(PAL.dim, 0.8);
+    ctx.beginPath(); ctx.arc(ax, ay, 1.6, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(bx, by, 1.6, 0, 6.2832); ctx.fill();
+  }
+}
+
+function drawBar() {
+  // the bar: a horizontal rail with a lit head where the hand is
+  const y = bar.y * H;
+  const x = bar.x * W;
+  const w = 160 + bar.held * 120;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // the rail
+  const rg = ctx.createLinearGradient(x - w, 0, x + w, 0);
+  rg.addColorStop(0, rgba(PAL.cyan, 0));
+  rg.addColorStop(0.5, rgba(PAL.cyan, 0.22 + bar.held * 0.35));
+  rg.addColorStop(1, rgba(PAL.cyan, 0));
+  ctx.strokeStyle = rg;
+  ctx.lineWidth = 1 + bar.held * 1.2;
+  ctx.beginPath(); ctx.moveTo(x - w, y); ctx.lineTo(x + w, y); ctx.stroke();
+
+  // the head: a small bright knot that hardens while held
+  const hr = 5 + bar.held * 13 + bar.energy * 8;
+  const hg = ctx.createRadialGradient(x, y, 0, x, y, hr * 4);
+  hg.addColorStop(0, rgba(PAL.acid, 0.55 + bar.held * 0.35));
+  hg.addColorStop(0.25, rgba(PAL.cyan, 0.34));
+  hg.addColorStop(1, rgba(PAL.cyan, 0));
+  ctx.fillStyle = hg;
+  ctx.beginPath(); ctx.arc(x, y, hr * 4, 0, 6.2832); ctx.fill();
+
+  ctx.fillStyle = rgba(PAL.ice, 0.9);
+  ctx.beginPath(); ctx.arc(x, y, 1.8 + bar.held * 1.6, 0, 6.2832); ctx.fill();
+
+  // while held: a vertical thread of tension up and down from the head
+  if (bar.held > 0.04) {
+    const tg = ctx.createLinearGradient(x, y - 90 * bar.held, x, y + 90 * bar.held);
+    tg.addColorStop(0, rgba(PAL.pink, 0));
+    tg.addColorStop(0.5, rgba(PAL.pink, 0.28 * bar.held));
+    tg.addColorStop(1, rgba(PAL.pink, 0));
+    ctx.strokeStyle = tg;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, y - 90 * bar.held); ctx.lineTo(x, y + 90 * bar.held); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawMotes() {
+  // a few motes drifting up from the belly of ringing strings: the room
+  // keeps the residue of what has been played
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const s of strings) {
+    if (Math.abs(s.amp) < 0.22) continue;
+    const ax = s.ax * W, ay = s.ay * H, bx = s.bx * W, by = s.by * H;
+    const count = 2 + Math.floor(Math.abs(s.amp) * 4);
+    for (let k = 0; k < count; k++) {
+      const u = rnd();
+      const px = ax + (bx - ax) * u + Math.sin(clock * 0.001 + k + s.swayPhase) * 6;
+      const py = ay + (by - ay) * u - ((clock * 0.02 + k * 37) % 90);
+      const a = 0.18 * Math.abs(s.amp) * (1 - ((clock * 0.02) % 90) / 90);
+      ctx.fillStyle = rgba(s.hue, a);
+      ctx.beginPath(); ctx.arc(px, py, 1.2, 0, 6.2832); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function draw() {
+  drawBackground();
+  drawStrings();
+  drawMotes();
+  drawBar();
+}
+
+/* ---------- main loop ---------- */
+function frame(now) {
+  requestAnimationFrame(frame);
+  advanceClock(now);
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  clock = window.__startAt ? (now - window.__startAt) : 0;
+  handStep(dt);
+  physics(dt);
+  draw();
+
+  // occasional prose: the room speaking, not you
+  if (started && now - lastLineAt > 15000) {
+    lastLineAt = now;
+    speak();
+  }
+  lastT = now;
+}
+requestAnimationFrame(frame);
+
+/* ---------- start ---------- */
+function start() {
+  if (started) return;
+  initAudio();
+  if (AC && AC.state === 'suspended') AC.resume();
+  master.gain.setValueAtTime(0.0001, AC.currentTime);
+  master.gain.exponentialRampToValueAtTime(0.85, AC.currentTime + 3.2);
+  audioReady = true;
+  started = true;
+  window.__startAt = performance.now();
+  lastBarTime = window.__startAt;
+  clock = 0;
+  lastLineAt = window.__startAt - 7000;
+  startOverlay.classList.add('gone');
+  setTimeout(() => { startOverlay.style.display = 'none'; }, 1500);
+  // the room opens with an arpeggio across the frame, on the beat
+  let i = 0;
+  const openSeq = setInterval(() => {
+    const s = strings[i % strings.length];
+    excite(s, 0.3 + rnd() * 0.25, 'room');
+    i++;
+    if (i > 9) clearInterval(openSeq);
+  }, BEAT_MS);
+}
+startOverlay.addEventListener('click', start);
+window.addEventListener('keydown', e => {
+  if (!started && (e.key === 'Enter' || e.key === ' ')) { start(); e.preventDefault(); }
+});
+
+/* a slow, stable drift so the piece reads as a place. every ~40s the room
+   leans its whole frame by a quarter-degree, which nobody will ever see. */
+setInterval(() => {
+  document.documentElement.style.setProperty('--lean',
+    (Math.sin(Date.now() * 0.00004) * 0.25).toFixed(3));
+}, 40000);
+
+document.getElementById('cBars').textContent = '0 / 16';
+</script>
+</body>
+</html>
