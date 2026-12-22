@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aftersmoke</title>
+<style>
+  :root{
+    --void:#080402;
+    --burgundy:#160806;
+    --wine:#2b0e09;
+    --rust:#5a1d11;
+    --coral:#e06a44;
+    --amber:#f2a94e;
+    --cream:#f6e7cd;
+    --smoke:#9a7b66;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--void);
+    color:var(--cream);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif;
+    overflow:hidden;
+    cursor:crosshair;
+    -webkit-font-smoothing:antialiased;
+  }
+  #stage{position:fixed;inset:0}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  canvas#glow{mix-blend-mode:screen}
+  #veil{
+    position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(120% 90% at 62% 40%,
+      rgba(8,4,2,0) 26%, rgba(8,4,2,.62) 68%, rgba(8,4,2,.95) 100%);
+  }
+  #grain{position:absolute;inset:0;pointer-events:none;opacity:.26;mix-blend-mode:overlay}
+
+  .chrome{
+    position:absolute;pointer-events:none;
+    font-family:"SFMono-Regular",Menlo,Consolas,monospace;
+    font-size:10px;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--smoke);padding:22px 26px;line-height:1.95;
+  }
+  .chrome b{color:var(--amber);font-weight:500}
+  #tl{top:0;left:0}
+  #tl .t{font-family:"Iowan Old Style",Palatino,serif;font-size:15px;letter-spacing:.34em;
+    text-transform:uppercase;color:var(--cream);opacity:.92;display:block;margin-bottom:.7em}
+  #tl .t small{display:block;font-size:9px;letter-spacing:.3em;color:var(--smoke);
+    font-family:"SFMono-Regular",Menlo,monospace;margin-top:.6em;text-transform:uppercase}
+  #tr{top:0;right:0;text-align:right}
+  #bl{bottom:0;left:0}
+  #br{bottom:0;right:0;text-align:right}
+
+  .gauge{position:relative;width:120px;height:2px;background:rgba(154,123,102,.22);margin:10px 0 0 auto}
+  .gauge i{position:absolute;left:0;top:0;height:2px;width:0%;
+    background:linear-gradient(90deg,var(--rust),var(--amber),var(--cream));
+    box-shadow:0 0 12px rgba(242,169,78,.55);transition:width .08s linear}
+  #hold{width:120px;height:2px;background:rgba(154,123,102,.22);margin:8px 0 0 auto}
+  #hold i{display:block;height:2px;width:0%;
+    background:linear-gradient(90deg,var(--coral),var(--amber));box-shadow:0 0 14px rgba(224,106,68,.6);
+    transition:width .05s linear}
+
+  /* the glowing text sits in the empty centre the ink keeps leaving */
+  #verse{
+    position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);
+    width:min(620px,74vw);text-align:center;pointer-events:none;
+    font-size:clamp(.78rem,1.35vw,1.02rem);letter-spacing:.16em;
+    line-height:2.2;color:rgba(246,231,205,0);text-shadow:0 0 26px rgba(242,169,78,.35);
+    transition:color 2.6s ease, opacity 2.6s ease;opacity:0;
+  }
+  #verse.on{color:rgba(246,231,205,.82);opacity:1}
+  #verse:before{
+    content:"";display:block;width:38px;height:1px;margin:0 auto 22px;
+    background:linear-gradient(90deg,transparent,rgba(242,169,78,.6),transparent);
+  }
+  #hint{
+    position:absolute;left:50%;bottom:26px;transform:translateX(-50%);
+    font-family:"SFMono-Regular",Menlo,monospace;font-size:9px;letter-spacing:.3em;
+    text-transform:uppercase;color:rgba(154,123,102,.55);pointer-events:none;
+    transition:opacity 1.6s ease;
+  }
+  #hint.gone{opacity:0}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="ink"></canvas>
+  <canvas id="glow"></canvas>
+  <div id="veil"></div>
+  <canvas id="grain"></canvas>
+</div>
+
+<div class="chrome" id="tl">
+  <span class="t">Aftersmoke<small>a surface that keeps every breath</small></span>
+</div>
+
+<div class="chrome" id="tr">
+  the hand keeps what it holds<br>
+  breath in hand <b id="heat">0.00</b>
+  <div class="gauge"><i id="gauge"></i></div>
+  held <b id="holds">0</b> · released <b id="releases">0</b>
+</div>
+
+<div class="chrome" id="bl">
+  <span id="expo">surface dry — hold to press the lit grain out of the frame</span>
+</div>
+
+<div class="chrome" id="br">
+  wake <b id="wakeN">0</b> · seam <b id="seamN">0</b>
+  <div id="hold"><i></i></div>
+</div>
+
+<div id="verse"></div>
+<div id="hint">hold to breath in · release to send it back out · r re-fires the paper</div>
+
+<script>
+(() => {
+  'use strict';
+  const ink  = document.getElementById('ink');
+  const glow = document.getElementById('glow');
+  const grainC = document.getElementById('grain');
+  const ic = ink.getContext('2d', {alpha:false});
+  const gc = glow.getContext('2d');
+  const xc = grainC.getContext('2d');
+
+  let W=0, H=0, DPR=1;
+
+  /* ── palette, from the log ─────────────────────────────────────── */
+  const P = {
+    void:[8,4,2], burgundy:[22,8,6], wine:[43,14,9], rust:[90,29,17],
+    coral:[224,106,68], amber:[242,169,78], cream:[246,231,205], smoke:[154,123,102],
+    dead:[26,10,7]
+  };
+  const mix = (a,b,t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
+  const rgba = (c,a) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+
+  /* ── the breath: an asymmetric inhale/exhale clock ──────────────
+     inhale is slow and cold (pressing), exhale is fast and loud
+     (releasing). It is keyed to wall-clock, not to your input, so the
+     surface has its own schedule you can only meet.                    */
+  const BREATH = 9.6;           // seconds, one full cycle
+  const bphase = t => {
+    const p = (t % BREATH) / BREATH;
+    // 0..0.62 inhale (slow), 0.62..1 exhale (fast)
+    return p < 0.62 ? p/0.62 : 1 - (p-0.62)/0.38;
+  };
+
+  /* ── history: the soundings already on the paper ──────────────── */
+  let soundings = [];      // {x,y,r,born,life,peak,hot}
+  let seam = null;         // {a,b,born,life,amp}
+  let heat = 0;            // what the hand is holding now
+  let holdT = 0;
+  let holds = 0, releases = 0, seamCount = 0;
+  let lastX = -1, lastY = -1, moving = 0;
+  let pointerDown = false, downX = 0, downY = 0;
+  let t0 = performance.now();
+  let clock = 0;
+  let hintGone = false;
+  let pointerActive = false, px = 0, py = 0;
+  let motionSamples = [];  // recent |d| for the wind term
+
+  /* ── the noise: a small value-noise with fbm ───────────────────── */
+  const hash = (x,y,s) => {
+    let n = Math.sin(x*127.1 + y*311.7 + s*74.7) * 43758.5453123;
+    return n - Math.floor(n);
+  };
+  const vnoise = (x,y,s) => {
+    const ix=Math.floor(x), iy=Math.floor(y);
+    const fx=x-ix, fy=y-iy;
+    const ux=fx*fx*(3-2*fx), uy=fy*fy*(3-2*fy);
+    const a=hash(ix,iy,s), b=hash(ix+1,iy,s), c=hash(ix,iy+1,s), d=hash(ix+1,iy+1,s);
+    return a*(1-ux)*(1-uy)+b*ux*(1-uy)+c*(1-ux)*uy+d*ux*uy;
+  };
+  const fbm = (x,y,s,oct=4) => {
+    let v=0,amp=.5,f=1;
+    for(let i=0;i<oct;i++){ v += vnoise(x*f,y*f,s+i*13.1)*amp; amp*=.5; f*=2.03; }
+    return v;
+  };
+
+  /* ── CSS-space → backing-store-space ───────────────────────────── */
+  let gbuf, gbufC; // half-res buffer
+
+  function resize(){
+    DPR = Math.min(devicePixelRatio||1, 1.5);
+    W = Math.floor(innerWidth * DPR);
+    H = Math.floor(innerHeight * DPR);
+    for (const c of [ink, glow, grainC]) {
+      c.width = W; c.height = H;
+    }
+    gbufW = Math.max(2, Math.floor(W/2));
+    gbufH = Math.max(2, Math.floor(H/2));
+    gbuf = new Float32Array(gbufW*gbufH);
+    gbufC = new Float32Array(gbufW*gbufH);
+    ink.style.width = glow.style.width = grainC.style.width = '100%';
+    ink.style.height = glow.style.height = grainC.style.height = '100%';
+    drawGrain();
+  }
+  let gbufW=0, gbufH=0;
+
+  /* ── the grain plate: a frozen ImageData, never redrawn ─────────── */
+  function drawGrain(){
+    const w = 220, h = 140;
+    grainC.width = w; grainC.height = h;
+    const img = xc.createImageData(w,h);
+    for (let i=0;i<w*h;i++){
+      const v = 96 + Math.random()*70;
+      img.data[i*4]   = v * 1.06;
+      img.data[i*4+1] = v * 0.98;
+      img.data[i*4+2] = v * 0.86;
+      img.data[i*4+3] = 255;
+    }
+    xc.putImageData(img,0,0);
+    grainC.style.width='100%'; grainC.style.height='100%';
+  }
+
+  /* ── a sounding: pressing (hold) leaves a depression of light and a
+     shell of displaced ink; releasing leaves a wake. The two are
+     different marks, and only one of them is under your control.     */
+  function addSounding(x,y,power){
+    soundings.push({x,y,r:0,  born:clock, life:7.5, amp:0.55+power*0.35, kind:'in',  power});
+    if (soundings.length > 26) soundings.shift();
+  }
+  function addWake(x,y,power){
+    soundings.push({x,y,r:0,  born:clock, life:11.0, amp:0.35+power*0.5, kind:'out', power});
+    if (soundings.length > 26) soundings.shift();
+  }
+  function addSeam(x0,y0,x1,y1,power){
+    seam = {x0,y0,x1,y1,born:clock,life:6.2,amp:0.5+power*0.6};
+  }
+
+  /* ── the field: every sounding is a source in a small scalar grid,
+     the fbm is the ambient, and the two are added. A tiny blur is the
+     "ink" so a source reads as a soft band rather than a dot.        */
+  function field(t){
+    const N = gbufW*gbufH;
+    const sx = gbufW / Math.max(1,W), sy = gbufH / Math.max(1,H);
+    const breath = bphase(clock);
+    const brush = heat;
+
+    // ambient fbm, drift with time; 3 harmonics
+    for (let y=0;y<gbufH;y++){
+      const v = y*2 + 1.5;
+      for (let x=0;x<gbufW;x++){
+        let f = fbm(x/gbufW*3.2 + clock*0.011, v/gbufH*2.0 - clock*0.006, 3.7, 3);
+        f += fbm(x/gbufW*7.0 - clock*0.04, v/gbufH*4.4 + clock*0.017, 8.2, 2)*0.42;
+        // the breath is a slow vertical gradient that lifts the whole field
+        f *= 0.70 + 0.34*breath;
+        gbuf[y*gbufW+x] = Math.max(-0.7, Math.min(1.7, f));
+      }
+    }
+
+    // sources
+    for (const s of soundings){
+      s.r = Math.min(1, (clock - s.born) / (s.life*0.72));
+      const age = clock - s.born;
+      const fall = Math.max(0, 1 - age/s.life);
+      if (fall <= 0) continue;
+      const cx = s.x * sx, cy = s.y * sy;
+      const R = (0.10 + 0.55*s.r) * Math.min(gbufW,gbufH) * (0.6 + s.power*0.7);
+      const sign = s.kind === 'in' ? -1 : 1;
+      const sigma = R*0.55;
+      const i0x = Math.max(0, Math.floor((cx - R*2.1))), i1x = Math.min(gbufW-1, Math.ceil(cx + R*2.1));
+      const i0y = Math.max(0, Math.floor((cy - R*2.1))), i1y = Math.min(gbufH-1, Math.ceil(cy + R*2.1));
+      for (let y=i0y;y<=i1y;y++){
+        for (let x=i0x;x<=i1x;x++){
+          const dx = x-cx, dy = y-cy;
+          const d2 = (dx*dx+dy*dy)/(2*sigma*sigma);
+          if (d2 > 4.4) continue;
+          const g = Math.exp(-d2) * fall * s.amp * sign * 1.55;
+          gbuf[y*gbufW+x] += g;
+        }
+      }
+      // ring: the perturbation is a shell for the 'in' kind, a crest for 'out'
+      const ringR = R * (0.62 + 0.5*Math.sin(s.r*Math.PI*0.5));
+      const ringW = (10 + 16*s.power) * sx;
+      for (let y=i0y;y<=i1y;y++){
+        for (let x=i0x;x<=i1x;x++){
+          const d = Math.hypot(x-cx, y-cy);
+          const q = (d-ringR)/ringW;
+          if (Math.abs(q) > 3) continue;
+          gbuf[y*gbufW+x] += Math.exp(-q*q) * 0.42 * fall * Math.sign(sign);
+        }
+      }
+    }
+
+    // the wind: a fast hand shears the field in the direction of travel
+    // (a mouse-distort term — the only place your motion is read as force)
+    const wind = frame._wind || 0;
+    if (wind > 0.02){
+      const sh = Math.floor(wind * 9);
+      const dir = (lastX - (frame._pwx ?? lastX)) >= 0 ? 1 : -1;
+      if (sh !== 0){
+        for (let y=0;y<gbufH;y++){
+          const row = y*gbufW;
+          const tmp = gbuf.slice(row, row+gbufW);
+          for (let x=0;x<gbufW;x++){
+            const sxp = Math.min(gbufW-1, Math.max(0, x + dir*sh));
+            gbuf[row+x] = tmp[sxp]*0.72 + gbuf[row+x]*0.28;
+          }
+        }
+      }
+    }
+    frame._pwx = lastX;
+
+    // the seam: a thin ridge of *lost* light that crosses the frame
+    if (seam){
+      const age = clock - seam.born;
+      const fall = Math.max(0, 1-age/seam.life);
+      if (fall > 0){
+        const dx = seam.x1-seam.x0, dy = seam.y1-seam.y0;
+        const L = Math.hypot(dx,dy)||1;
+        const nx = -dy/L, ny = dx/L;
+        const wgt = 2.4;                      // grid units of softness
+        for (let y=0;y<gbufH;y++){
+          for (let x=0;x<gbufW;x++){
+            const d = (x-seam.x0*sx)*nx + (y-seam.y0*sy)*ny;
+            const q = d/wgt;
+            if (Math.abs(q) > 2.6) continue;
+            gbuf[y*gbufW+x] -= Math.exp(-q*q) * 1.05 * fall * seam.amp;
+          }
+        }
+      }
+    }
+
+    // blur: two passes of a cheap 3-tap in both axes
+    for (let pass=0; pass<2; pass++){
+      for (let y=0;y<gbufH;y++){
+        let prev = gbuf[y*gbufW];
+        for (let x=1;x<gbufW;x++){
+          const i = y*gbufW+x;
+          const cur = gbuf[i];
+          gbufC[i] = (prev + cur*2 + (gbuf[i+1]||cur)) * 0.25;
+          prev = cur;
+        }
+      }
+      for (let x=0;x<gbufW;x++){
+        let prev = gbufC[x];
+        for (let y=1;y<gbufH;y++){
+          const i = y*gbufW+x;
+          const cur = gbufC[i];
+          gbuf[i] = (prev + cur*2 + (gbufC[i+gbufW]||cur)) * 0.25;
+          prev = cur;
+        }
+      }
+    }
+    return brush;
+  }
+
+  /* ── render: the ink plate is a warm dark wash; the glow plate is
+     the field's *positive* residue (where the surface has been worn),
+     composited additively, so the only bright places are places that
+     have been touched — the rest is burgundy dark.                    */
+  function render(){
+    // ink plate — a single vertical warm gradient, baked once per frame
+    const g = ic.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,   rgba(P.void,1));
+    g.addColorStop(0.55,rgba(P.burgundy,1));
+    g.addColorStop(1,   rgba(P.wine,0.98));
+    ic.fillStyle = g;
+    ic.fillRect(0,0,W,H);
+
+    // low-frequency vignette atmosphere on the ink plate
+    const c = ic.createRadialGradient(W*0.62, H*0.42, 0, W*0.62, H*0.42, Math.max(W,H)*0.78);
+    c.addColorStop(0, rgba(P.rust, 0.16*Math.max(0.35,bphase(clock))));
+    c.addColorStop(0.5, rgba(P.rust, 0.04));
+    c.addColorStop(1, rgba(P.void, 0));
+    ic.fillStyle = c;
+    ic.fillRect(0,0,W,H);
+
+    // glow plate: scaled from the grid, additive
+    gc.clearRect(0,0,W,H);
+    gc.imageSmoothingEnabled = true;
+
+    // we draw the grid as an upscaled ImageData on a small offscreen, then scale
+    const img = gc.createImageData(gbufW, gbufH);
+    const d = img.data;
+    for (let i=0;i<gbufW*gbufH;i++){
+      const v = gbuf[i];
+      // Two things live on the same plate: a standing field (the smoke,
+      // legible in smoke/rust) and a *sign*: where a press has pushed the
+      // light out of the surface (v < 0) the ink is nearly extinguished and
+      // reads as burning coral at its rim; where a wake has returned light
+      // (v > 1) it goes amber and then cream at the crest.
+      let r=0, gg=0, b=0, a=0;
+      if (v >= 0.34 && v <= 1.02){
+        // smoke — the ambient field, the thing that was already here
+        const k = Math.min(1, (v-0.34)/0.58);
+        const c1 = mix(P.wine, P.rust, k*0.95);
+        const c2 = mix(c1, P.smoke, Math.pow(k,1.25)*0.85);
+        r=c2[0]; gg=c2[1]; b=c2[2];
+        a = 58 + 150*Math.pow(k,0.85);
+      } else if (v < 0.34){
+        // the press: a hole with a coral rim, the only saturated thing here
+        const k = Math.min(1, (0.34-v)/0.46);
+        const c1 = mix(P.dead, P.rust, Math.pow(k,0.7));
+        const c2 = mix(c1, P.coral, Math.pow(k,2.0)*0.85);
+        const c3 = mix(c2, P.amber, Math.pow(k,4.5)*0.50);
+        r=c3[0]; gg=c3[1]; b=c3[2];
+        a = Math.min(255, 96 + 130*Math.pow(k,1.05));
+      } else {
+        // the wake: the only cream, and it exists only after you let go
+        const k = Math.min(1, (v-1.02)/0.62);
+        const c1 = mix(P.coral, P.amber, Math.min(1,k*1.6));
+        const c2 = mix(c1, P.cream, Math.pow(k,2.0)*0.82);
+        r=c2[0]; gg=c2[1]; b=c2[2];
+        a = Math.min(255, 150 + 105*Math.pow(k,0.55));
+      }
+      d[i*4]=r|0; d[i*4+1]=gg|0; d[i*4+2]=b|0; d[i*4+3]=a|0;
+    }
+    // a persistent offscreen holds the low-res plate; only its pixels are rewritten
+    if (!render._off) {
+      render._off = document.createElement('canvas');
+      render._off.width = gbufW; render._off.height = gbufH;
+    }
+    const off = render._off;
+    off.getContext('2d').putImageData(img,0,0);
+    gc.globalCompositeOperation = 'lighter';
+    gc.drawImage(off, 0, 0, W, H);
+    gc.globalCompositeOperation = 'source-over';
+
+    // the held hand: a live hot spot that *is* the press
+    if (pointerActive && (pointerDown || heat > 0.02)){
+      const hx = px*DPR, hy = py*DPR;
+      const R = (26 + 78*heat) * DPR;
+      const gg2 = gc.createRadialGradient(hx,hy,0,hx,hy,R);
+      gg2.addColorStop(0, rgba(P.cream, 0.34*Math.max(heat,0.10)));
+      gg2.addColorStop(0.35, rgba(P.amber, 0.13*Math.max(heat,0.10)));
+      gg2.addColorStop(1, rgba(P.amber, 0));
+      gc.globalCompositeOperation = 'lighter';
+      gc.fillStyle = gg2;
+      gc.beginPath(); gc.arc(hx,hy,R,0,Math.PI*2); gc.fill();
+      gc.globalCompositeOperation = 'source-over';
+    }
+
+    // a hairline ring for the press radius, so the hand's reach is legible
+    if (pointerActive && heat > 0.04){
+      gc.strokeStyle = rgba(P.cream, 0.10 + 0.22*heat);
+      gc.lineWidth = 1*DPR;
+      gc.beginPath();
+      gc.arc(px*DPR, py*DPR, (26+78*heat)*DPR, 0, Math.PI*2);
+      gc.stroke();
+    }
+  }
+
+  /* ── the verse: speaks on an exhale that follows a real hold ────── */
+  const LINES = [
+    "the table still remembers your weight",
+    "nothing here is solid,\nonly slower",
+    "you are holding a shape\nthat is already leaving",
+    "the surface is not a limit,\nit is a message in transit",
+    "what you press out of it\ncomes back different",
+    "a room is a line\nyou drew by leaning",
+    "the breath you keep\nis the one it keeps",
+    "dark is only light\nthat has not arrived",
+    "you are the wake\nof something you left",
+    "hold it, and it thins\nrelease it, and it stays",
+  ];
+  let verseEl = document.getElementById('verse');
+  let verseIdx = 0;
+  let verseTimer = 0;
+  function saySomething(){
+    if (clock - verseTimer < 3.0) return;
+    verseTimer = clock;
+    verseEl.textContent = LINES[verseIdx % LINES.length];
+    verseIdx++;
+    verseEl.classList.add('on');
+    setTimeout(()=>verseEl.classList.remove('on'), 3600);
+  }
+
+  /* ── pointer / key ─────────────────────────────────────────────── */
+  function setPointer(e){
+    const r = ink.getBoundingClientRect();
+    px = (e.clientX - r.left) / r.width * (W/DPR);
+    py = (e.clientY - r.top)  / r.height * (H/DPR);
+    pointerActive = true;
+    const dx = px - lastX, dy = py - lastY;
+    const d = Math.hypot(dx,dy);
+    if (lastX >= 0) { moving = moving*0.86 + d*0.14; }
+    motionSamples.push(d);
+    if (motionSamples.length > 18) motionSamples.shift();
+    lastX = px; lastY = py;
+  }
+  addEventListener('pointermove', e => setPointer(e));
+  addEventListener('pointerdown', e => {
+    setPointer(e);
+    pointerDown = true;
+    downX = px; downY = py;
+    holdT = 0;
+    document.getElementById('hint').classList.add('gone');
+    hintGone = true;
+  });
+  addEventListener('pointerup', () => {
+    if (!pointerDown) return;
+    pointerDown = false;
+    const power = Math.min(1, holdT/1.5);
+    // release: a wake and a seam, both worth more the longer you held
+    addWake(px, py, power);
+    if (power > 0.18) {
+      const ang = Math.random()*Math.PI*2;
+      const L = Math.min(W,H)*(0.5 + 0.5*power);
+      const cx = W/2, cy = H/2;
+      addSeam(px - Math.cos(ang)*L*0.5, py - Math.sin(ang)*L*0.5,
+              px + Math.cos(ang)*L*0.5, py + Math.sin(ang)*L*0.5, power);
+      seamCount++;
+      document.getElementById('seamN').textContent = seamCount;
+    }
+    releases++;
+    document.getElementById('releases').textContent = releases;
+    if (power > 0.22) saySomething();
+  });
+  addEventListener('keydown', e => {
+    if (e.key === 'r' || e.key === 'R'){
+      soundings = []; seam = null; heat = 0; holdT = 0;
+      holds = 0; releases = 0; seamCount = 0;
+      document.getElementById('holds').textContent = 0;
+      document.getElementById('releases').textContent = 0;
+      document.getElementById('seamN').textContent = 0;
+      document.getElementById('wakeN').textContent = 0;
+      clock = 0;
+    }
+    if (e.key === ' ' && !pointerDown){
+      // space is a held press at the frame's centre
+      pointerDown = true; px = W/DPR/2; py = H/DPR/2; pointerActive = true;
+      holdT = 0;
+      e.preventDefault();
+    }
+  });
+  addEventListener('keyup', e => {
+    if (e.key === ' ' && pointerDown){
+      pointerDown = false;
+      const power = Math.min(1, holdT/1.5);
+      addWake(px, py, power);
+      releases++;
+      document.getElementById('releases').textContent = releases;
+    }
+  });
+
+  /* ── the loop: breath, decay, and the periodic sounding that the
+     surface lays *on its own* when the room is full of your press   */
+  let last = performance.now();
+  let autoSoundingAt = 0;
+  function frame(now){
+    const dt = Math.min(0.05, (now-last)/1000);
+    last = now; clock += dt;
+
+    // inhale: heat fills slowly while held; exhale: it drains
+    const target = pointerDown ? 1 : 0;
+    const k = pointerDown ? 0.86 : 1.7;
+    heat += (target - heat) * Math.min(1, dt*k);
+    holdT = pointerDown ? holdT + dt : Math.max(0, holdT - dt*2.0);
+    heat = Math.max(0, Math.min(1, heat));
+
+    // a held press deposits a sounding every 0.42s (the "grain" you push out)
+    if (pointerDown && holdT > 0.18){
+      const need = 0.42;
+      if (clock - (frame._lastDep || 0) > need){
+        frame._lastDep = clock;
+        addSounding(px, py, Math.min(1,holdT/1.6));
+        holds = holds + 0;
+      }
+    }
+    // count the hold once it survived its first 0.18s
+    if (pointerDown && holdT > 0.18 && !frame._counted){
+      frame._counted = true; holds++;
+      document.getElementById('holds').textContent = holds;
+    }
+    if (!pointerDown) frame._counted = false;
+
+    // the surface sounds on its own, weakly, at the turn of each breath
+    const bp = bphase(clock);
+    if (clock > autoSoundingAt && bp > 0.985){
+      autoSoundingAt = clock + 4.0;
+      // pick a point in the empty field: inverse of our own recent pressure
+      const ax = 0.18 + 0.64*Math.random();
+      const ay = 0.14 + 0.72*Math.random();
+      soundings.push({x:ax*W/DPR, y:ay*H/DPR, r:0, born:clock,
+                      life:9.0, amp:0.18+0.10*Math.random(), kind:'out', power:0.2});
+      if (soundings.length > 26) soundings.shift();
+    }
+
+    // trim
+    soundings = soundings.filter(s => clock - s.born < s.life);
+    if (seam && clock - seam.born > seam.life) seam = null;
+
+    // wind: fast movement bends the field (a mouse-distort term, gentle)
+    const motion = motionSamples.length
+      ? motionSamples.reduce((a,b)=>a+b,0)/motionSamples.length : 0;
+    frame._wind = (frame._wind||0)*0.9 + Math.min(1, motion*0.05)*0.1;
+    moving = moving*0.93;
+
+    field(clock);
+    render();
+    hud();
+
+    requestAnimationFrame(frame);
+  }
+
+  function hud(){
+    const g = document.getElementById('gauge');
+    const hn = document.getElementById('heat');
+    hn.textContent = heat.toFixed(2);
+    g.style.width = (heat*100).toFixed(0) + '%';
+    const f = document.getElementById('hold').firstElementChild;
+    f.style.width = (Math.min(1, holdT/1.5)*100).toFixed(0) + '%';
+    document.getElementById('expo').textContent =
+      heat > 0.55 ? 'pressed — the grain is on your side of the surface'
+      : heat > 0.12 ? 'pressing — the mouth of the paper is open'
+      : pointerDown ? 'the press has begun'
+      : 'surface dry — hold to press the lit grain out of the frame';
+    document.getElementById('wakeN').textContent =
+      String(soundings.filter(s=>s.kind==='out').length);
+  }
+
+  addEventListener('resize', () => { resize(); });
+  resize();
+  requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
+})();
+</script>
+</body>
+</html>
