@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cleft</title>
+<style>
+  :root{
+    --void:#070c0a;
+    --deep:#0d1613;
+    --moss:#1d3129;
+    --stone:#3a4a44;
+    --slate:#5c6f71;
+    --sage:#8ba99a;
+    --fog:#c3d3c9;
+    --bone:#eef2ed;
+    --rose:#c49a96;
+    --gold:#c9a86a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--void);
+    color:var(--fog);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif;
+    overflow:hidden;
+    cursor:none;
+    -webkit-font-smoothing:antialiased;
+  }
+  #stage{position:fixed;inset:0}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  canvas#board{position:absolute;inset:0}
+  #grain{position:absolute;inset:0;pointer-events:none;opacity:.42;mix-blend-mode:overlay}
+  #vig{
+    position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(130% 110% at 50% 46%,
+      rgba(7,12,10,0) 46%, rgba(7,12,10,.30) 82%, rgba(7,12,10,.66) 100%);
+  }
+
+  .chrome{
+    position:absolute;pointer-events:none;
+    font-family:"SFMono-Regular",Menlo,Consolas,monospace;
+    font-size:10px;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--slate);padding:22px 26px;line-height:1.95;
+  }
+  .chrome b{color:var(--sage);font-weight:500}
+  .chrome em{color:var(--rose);font-style:normal}
+  #tl{top:0;left:0}
+  #tl .t{font-family:"Iowan Old Style",Palatino,serif;font-size:15px;letter-spacing:.34em;
+    text-transform:uppercase;color:var(--bone);opacity:.92;display:block;margin-bottom:.7em}
+  #tl .t small{display:block;font-size:9px;letter-spacing:.3em;color:var(--slate);
+    font-family:"SFMono-Regular",Menlo,monospace;margin-top:.6em;text-transform:uppercase}
+  #tr{top:0;right:0;text-align:right}
+  #bl{bottom:0;left:0;max-width:46vw}
+  #br{bottom:0;right:0;text-align:right}
+
+  .meter{position:relative;width:132px;height:2px;background:rgba(92,111,113,.28);margin:10px 0 0 auto}
+  .meter i{position:absolute;left:0;top:0;height:2px;width:0%;background:var(--sage);
+    box-shadow:0 0 10px rgba(139,169,154,.45);transition:width .10s linear}
+  .meter.gold i{background:var(--gold);box-shadow:0 0 12px rgba(201,168,106,.5)}
+
+  #verse{
+    position:absolute;left:50%;bottom:clamp(64px,11vh,120px);transform:translateX(-50%);
+    width:min(720px,80vw);text-align:center;pointer-events:none;
+    font-size:clamp(.78rem,1.28vw,1rem);letter-spacing:.15em;line-height:2.15;
+    color:rgba(238,242,237,0);text-shadow:0 0 22px rgba(139,169,154,.30);
+    transition:color 2.4s ease, opacity 2.4s ease;opacity:0;
+  }
+  #verse.on{color:rgba(238,242,237,.80);opacity:1}
+
+  #hint{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    font-family:"SFMono-Regular",Menlo,monospace;font-size:9px;letter-spacing:.34em;
+    text-transform:uppercase;color:rgba(92,111,113,.62);pointer-events:none;
+    transition:opacity 1.4s ease;text-align:center;line-height:2.2;
+  }
+  #hint.gone{opacity:0}
+
+  #scrim{position:absolute;inset:0;pointer-events:none;
+    background:linear-gradient(180deg,rgba(7,12,10,.55) 0%,rgba(7,12,10,0) 18%,
+      rgba(7,12,10,0) 80%,rgba(7,12,10,.60) 100%)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="board"></canvas>
+  <div id="grain"></div>
+  <div id="scrim"></div>
+  <div id="vig"></div>
+</div>
+
+<div class="chrome" id="tl">
+  <span class="t">Cleft<small>a membrane you keep cutting</small></span>
+</div>
+
+<div class="chrome" id="tr">
+  wet &nbsp;<b id="wetN">0.00</b>
+  <div class="meter" id="wetMeter"><i></i></div>
+  seam length &nbsp;<b id="seamLen">0</b>
+  <div class="meter gold" id="seamMeter"><i></i></div>
+  sealed <b id="sealedN">0</b> · opened <b id="openedN">0</b>
+</div>
+
+<div class="chrome" id="bl">
+  <span id="state">the sheet is whole — press and draw across it</span>
+</div>
+
+<div class="chrome" id="br">
+  cells lit <b id="cellsN">0</b> · cells lost <b id="lostN">0</b>
+</div>
+
+<div id="verse"></div>
+<div id="hint">hold and drag to cut · release where you want the seam to hold · space cuts through<br>r makes a new sheet</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ══════════════════════════════════════════════════════════════════
+     CLEAVE
+     ──────────────────────────────────────────────────────────────────
+     A membrane drawn once, then cut. Every cut is a straight wet line
+     drawn by the hand, and the tear it makes is not a hole — it is an
+     opening that begins at the moment of release and travels the sheet
+     at a fixed speed. What it opens, opens; what it has not reached
+     yet is still sealed. Nothing is permanent: the seam closes behind
+     itself at its own rate, so the only way a cut truly counts is if
+     the seal happens at the far edge before the two lips meet again.
+     The lit cells do not move — they only stop being visible, one
+     after another, in the order the tear arrives, which is the sound
+     of a thing being read from its own edge.
+     ══════════════════════════════════════════════════════════════════
+  */
+
+  const cv   = document.getElementById('board');
+  const ctx  = cv.getContext('2d');
+
+  let W = 0, H = 0, DPR = 1;
+
+  /* ── palette ───────────────────────────────────────────────────── */
+  const P = {
+    void:[7,12,10], deep:[13,22,19], moss:[29,49,41], stone:[58,74,68],
+    slate:[92,111,113], sage:[139,169,154], fog:[195,211,201],
+    bone:[238,242,237], rose:[196,154,150], gold:[201,168,106]
+  };
+  const mix = (a,b,t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
+  const rgba = (c,a) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+  const clamp = (v,a,b) => v<a?a:v>b?b:v;
+  const lerp = (a,b,t) => a+(b-a)*t;
+
+  /* ── the sheet: a lattice of threshold cells ────────────────────
+     Each cell has a threshold above which it becomes visible. The
+     tear lowers the threshold along its own line, so a cut is not a
+     deletion but a reminder that everything is at some distance from
+     its own appearance.                                                */
+  const CELL = 26;
+  let cols = 0, rows = 0;
+  let thr = null;      // Float32Array — threshold per cell (0..1.25)
+  let lit = null;      // Float32Array — how visible the cell currently is
+  let band = null;     // Float32Array — signed seam profile (−1..+1, 0 = away)
+  let deep = null;     // Float32Array — how far a cell's stratum is exposed (0..1)
+  let grainc = null;   // Float32Array — per-cell grain seed, also its stratum
+
+  /* the live seam(s): a cut travels from its origin outward along the
+     line it was drawn, and closes back toward the origin afterward.   */
+  let seams = [];      // {ax,ay,bx,by,ux,uy,len,pos,phase,mode,born,releaseW}
+  let seamCount = 0;   // sealed count
+  let openCount = 0;   // opened count
+  let totalCuts = 0;
+
+  let wet = 0;         // current cut's length readout, 0..1
+  let dragging = false;
+  let downX = 0, downY = 0;
+  let px = -1, py = -1;
+  let prevX = -1, prevY = -1;
+  let pointerIn = false;
+  let weaveCv = null, groundCv = null;
+  let t0 = performance.now();
+  let phase = 0;        // the sheet's own slow drift, wall-clocked
+  let hintGone = false;
+  let stateDirty = true;
+
+  /* ── grain: a frozen noise tile, CSS-multiplied over the sheet ─── */
+  function drawGrain(){
+    let gc = document.getElementById('grainTex');
+    if (!gc){
+      const gsize = 180;
+      gc = document.createElement('canvas');
+      gc.id = 'grainTex';
+      gc.width = gc.height = gsize;
+      const g = gc.getContext('2d');
+      const img = g.createImageData(gsize,gsize);
+      for (let i=0;i<gsize*gsize;i++){
+        const v = 88 + (Math.random()*72|0);
+        img.data[i*4] = v; img.data[i*4+1] = v; img.data[i*4+2] = v;
+        img.data[i*4+3] = 40 + (Math.random()*70|0);
+      }
+      g.putImageData(img,0,0);
+      const el = document.getElementById('grain');
+      el.style.backgroundImage = `url(${gc.toDataURL()})`;
+      el.style.backgroundSize = '180px 180px';
+    }
+  }
+
+  function buildSheet(){
+    cols = Math.max(4, Math.ceil(innerWidth / CELL));
+    rows = Math.max(4, Math.ceil(innerHeight / CELL));
+    thr  = new Float32Array(cols*rows);
+    lit  = new Float32Array(cols*rows);
+    band = new Float32Array(cols*rows);
+    deep = new Float32Array(cols*rows);
+    grainc = new Float32Array(cols*rows);
+    for (let i=0;i<cols*rows;i++){
+      // thresholds are biased toward the middle so the sheet starts
+      // mostly whole and the first cut leaves a ragged, uneven field
+      thr[i] = 0.42 + Math.random()*0.78;
+      lit[i] = 0;
+      deep[i] = 0;
+      // stratum: 0 shallow (weathered, stone) .. 1 deep (cold, mineral)
+      grainc[i] = Math.random();
+    }
+  }
+
+  function resize(){
+    DPR = Math.min(devicePixelRatio||1, 1.5);
+    W = Math.floor(innerWidth*DPR);
+    H = Math.floor(innerHeight*DPR);
+    cv.width = W; cv.height = H;
+    cv.style.width = '100%';
+    cv.style.height = '100%';
+    buildSheet();
+  }
+
+  /* ── noise ─────────────────────────────────────────────────────── */
+  const hash = (x,y,s) => {
+    let n = Math.sin(x*127.1 + y*311.7 + s*74.7) * 43758.5453123;
+    return n - Math.floor(n);
+  };
+  const vnoise = (x,y,s) => {
+    const ix=Math.floor(x), iy=Math.floor(y);
+    const fx=x-ix, fy=y-iy;
+    const ux=fx*fx*(3-2*fx), uy=fy*fy*(3-2*fy);
+    const a=hash(ix,iy,s), b=hash(ix+1,iy,s), c=hash(ix,iy+1,s), d=hash(ix+1,iy+1,s);
+    return a*(1-ux)*(1-uy)+b*ux*(1-uy)+c*(1-ux)*uy+d*ux*uy;
+  };
+  const fbm = (x,y,s,oct=4) => {
+    let v=0,amp=.5,f=1;
+    for(let i=0;i<oct;i++){ v += vnoise(x*f,y*f,s+i*13.1)*amp; amp*=.5; f*=2.03; }
+    return v;
+  };
+
+  /* ── the pointer, normalised to CSS pixels ─────────────────────── */
+  function toCss(e){
+    const r = cv.getBoundingClientRect();
+    return {x:(e.clientX-r.left), y:(e.clientY-r.top)};
+  }
+  function onDown(e){
+    const p = toCss(e);
+    downX = px = prevX = p.x;
+    downY = py = prevY = p.y;
+    dragging = true;
+    wet = 0;
+    hideHint();
+    e.preventDefault();
+  }
+  function onMove(e){
+    const p = toCss(e);
+    prevX = px; prevY = py;
+    px = p.x; py = p.y;
+    pointerIn = true;
+    if (dragging){
+      const dx = px-downX, dy = py-downY;
+      wet = clamp(Math.hypot(dx,dy)/Math.max(innerWidth,innerHeight)*1.6, 0, 1);
+    }
+  }
+  function onUp(e){
+    if (!dragging) return;
+    dragging = false;
+    const len = Math.hypot(px-downX, py-downY);
+    if (len > 26){
+      // a cut: the line is stored, and the tear begins at release.
+      // its speed is a function of the line's own length, so a short
+      // cut opens fast and a long one travels much longer to arrive.
+      const ax = downX, ay = downY;
+      const bx = px, by = py;
+      const ux = (bx-ax)/len, uy = (by-ay)/len;
+      seams.push({
+        ax, ay, ux, uy, len,
+        pos: 0,            // where the two tips currently have reached (css px)
+        phase: 'opening',
+        speed: 260 + Math.random()*90,   // css px/sec
+        closeAt: 0,        // time of release, for the seal clock
+        born: performance.now(),
+        stratum: 0.28 + Math.random()*0.55,    // how deep this tear goes
+        grip: len                              // how long the lips remember
+      });
+      totalCuts++;
+      openCount++;
+      stateDirty = true;
+    }
+    wet = 0;
+  }
+
+  /* ── keyboard ─────────────────────────────────────────────────── */
+  addEventListener('keydown', (e) => {
+    if (e.key === ' '){
+      e.preventDefault();
+      // a cut straight across the middle, from a slight angle:
+      // the full width or full height — space is the whole sheet torn
+      const cy = innerHeight*0.5;
+      const ang = (-0.18 + Math.random()*0.36);
+      const half = Math.max(innerWidth,innerHeight)*0.52;
+      const cx = innerWidth*0.5;
+      const ax = cx - Math.cos(ang)*half;
+      const ay = cy - Math.sin(ang)*half;
+      const bx = cx + Math.cos(ang)*half;
+      const by = cy + Math.sin(ang)*half;
+      const len = Math.hypot(bx-ax,by-ay);
+      seams.push({
+        ax, ay, ux:(bx-ax)/len, uy:(by-ay)/len, len,
+        pos:0, phase:'opening',
+        speed:260+Math.random()*90, closeAt:0, born:performance.now(),
+        stratum:0.30+Math.random()*0.6, grip:len
+      });
+      totalCuts++; openCount++; stateDirty=true;
+      hideHint();
+    } else if (e.key === 'r' || e.key === 'R'){
+      seams = [];
+      buildSheet();
+      openCount = 0; seamCount = 0; totalCuts = 0;
+      stateDirty = true;
+    }
+  });
+
+  addEventListener('mousedown', onDown);
+  addEventListener('mousemove', onMove);
+  addEventListener('mouseup', onUp);
+  addEventListener('touchstart', (e)=>{ if(e.touches[0]) onDown({clientX:e.touches[0].clientX,clientY:e.touches[0].clientY,preventDefault:()=>{}}); }, {passive:false});
+  addEventListener('touchmove', (e)=>{ if(e.touches[0]) onMove({clientX:e.touches[0].clientX,clientY:e.touches[0].clientY,preventDefault:()=>{}}); }, {passive:false});
+  addEventListener('touchend', (e)=>{ onUp({}); }, {passive:false});
+
+  /* ── prose: the sheet's few sentences, spent only on events ───── */
+  const LINES = [
+    'A seam is not a hole. It is a place where the sheet remembers it was cut.',
+    'The tear arrives at the far lip before you have finished deciding.',
+    'What you opened does not close in the order you opened it.',
+    'Two lips are still wet where they have met — the threshold is always damp.',
+    'Everything behind the seam is still being read.',
+    'You have made an edge. The edge has made you a reader of it.',
+    'The whole sheet was always the distance between its own two sides.',
+    'Nothing here is sealed that was not first opened.',
+    'A line that closes is still a line.',
+    'The tear does not care which direction you drew it.',
+    'What the seam shows, it shows only where it is still open.',
+    'The membrane does not heal; it forgets slowly and in one order.'
+  ];
+  let verseIdx = 0, lastSpeak = 0;
+  const verseEl = document.getElementById('verse');
+  function speak(now){
+    if (now - lastSpeak < 3400) return;
+    lastSpeak = now;
+    verseEl.textContent = LINES[verseIdx % LINES.length];
+    verseIdx++;
+    verseEl.classList.add('on');
+    clearTimeout(speak._t);
+    speak._t = setTimeout(()=>verseEl.classList.remove('on'), 4200);
+  }
+  function hideHint(){
+    if (hintGone) return;
+    hintGone = true;
+    document.getElementById('hint').classList.add('gone');
+  }
+
+  /* ── the tear: advance seams, project them into the lattice ────── */
+  function advanceSeams(dt, now){
+    for (let i=seams.length-1;i>=0;i--){
+      const s = seams[i];
+      if (s.phase === 'opening'){
+        s.pos += s.speed*dt;
+        if (s.pos >= s.len){
+          s.pos = s.len;
+          s.phase = 'closing';
+          s.closed = s.pos = s.len;    // both tips start back
+          s.closeSpeed = 150 + Math.random()*70;
+          s.openDone = now;
+        }
+      } else {
+        // the two lips close from the far end back toward the origin.
+        // the seam lingers until its remaining length has fully gone,
+        // and only then is it counted as sealed.
+        s.pos = Math.max(0, s.pos - s.closeSpeed*dt);
+        if (s.pos <= 0.01){
+          seams.splice(i,1);
+          seamCount++;
+          stateDirty = true;
+          speak(now);
+        }
+      }
+    }
+  }
+
+  /* project: for every cell, how far is it from any currently-open
+     seam, and how far along that seam is the tear right now?          */
+  function project(){
+    const cell = CELL*DPR;
+    const BANDW = CELL*DPR*1.62;      // the torn band's half-width, in device px
+    // both fields re-forget a little every frame
+    for (let i=0;i<lit.length;i++) lit[i] *= 0.922;
+    for (let i=0;i<band.length;i++) band[i] *= 0.885;
+    for (let i=0;i<deep.length;i++) deep[i] *= 0.9955;
+
+    for (let k=0;k<seams.length;k++){
+      const s = seams[k];
+      const ax = s.ax*DPR, ay = s.ay*DPR;
+      const ux = s.ux, uy = s.uy;
+      const reachAlong = s.pos*DPR;          // reached length from the origin outward
+
+      const ex = ax + ux*s.len*DPR, ey = ay + uy*s.len*DPR;
+      const pad = BANDW + cell;
+      const minX = Math.min(ax,ex)-pad, maxX = Math.max(ax,ex)+pad;
+      const minY = Math.min(ay,ey)-pad, maxY = Math.max(ay,ey)+pad;
+
+      const c0 = clamp(Math.floor(minX/cell),0,cols-1);
+      const c1 = clamp(Math.floor(maxX/cell),0,cols-1);
+      const r0 = clamp(Math.floor(minY/cell),0,rows-1);
+      const r1 = clamp(Math.floor(maxY/cell),0,rows-1);
+
+      for (let r=r0;r<=r1;r++){
+        for (let c=c0;c<=c1;c++){
+          const idx = r*cols+c;
+          // the membrane is not a ruler: it wobbles a little, so the
+          // tear's fur is noise rather than a straight edge
+          const wob = (vnoise(c*0.62, r*0.62, 3.1) - 0.5) * cell*0.42;
+          const cx = (c+0.5)*cell, cy = (r+0.5)*cell;
+          const dx = cx-ax, dy = cy-ay;
+          const along = dx*ux + dy*uy;
+          const perp = Math.abs(dx*uy - dy*ux) + wob;
+          if (perp > BANDW*1.52) continue;
+
+          // the tear has to have arrived: nothing lights ahead of it
+          if (along < -cell*0.6 || along > reachAlong + cell*0.4) continue;
+
+          // the lip: how close to the line, furred by the wobble and
+          // toothed by a higher noise so the membrane's edges are torn
+          // rather than ruled
+          const tooth = 0.72 + 0.56*vnoise(c*1.7, r*1.7, 8.4);
+          const w = 1 - perp/(BANDW*tooth);
+          if (w > 0){
+            const v = Math.pow(clamp(w,0,1), 1.5);
+            if (v > lit[idx]) lit[idx] = v;
+          }
+          // the band: signed, hot just under the lip and cold behind it
+          const inBand = clamp(1 - perp/(BANDW*1.5), 0, 1);
+          if (inBand > 0){
+            const signed = (perp < BANDW*0.66 ? 1 : -1) * Math.pow(inBand, 1.15);
+            if (Math.abs(signed) > Math.abs(band[idx])) band[idx] = signed;
+          }
+          // the stratum: a tear shifts the sheet's own geology sideways
+          // inside its band. The cell keeps the deepest thing it has
+          // been shown — this is the layer that never decays quickly.
+          const st = s.stratum * Math.pow(clamp(1 - perp/(BANDW*1.35), 0, 1), 1.1);
+          if (st > deep[idx]) deep[idx] = st;
+        }
+      }
+    }
+  }
+
+  /* ── draw the sheet ────────────────────────────────────────────── */
+  function drawSheet(now){
+    const cell = CELL*DPR;
+    let litCount = 0, lostCount = 0;
+
+    ctx.clearRect(0,0,W,H);
+
+    // base wash: a membrane, faintly lit from behind
+    const g = ctx.createLinearGradient(0,0,W,H);
+    g.addColorStop(0, rgba(P.void,1));
+    g.addColorStop(0.5, rgba(P.deep,1));
+    g.addColorStop(1, rgba(P.moss,0.55));
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,W,H);
+
+    // the membrane's own ground: five horizontal strata, each a slow
+    // fbm band, baked once into an offscreen plate. The seam is a cut
+    // through this; before any cut the sheet must already read as
+    // something with layers you could fail to see.
+    if (!groundCv){
+      groundCv = document.createElement('canvas');
+      groundCv.width = 240; groundCv.height = 135;
+      const gg = groundCv.getContext('2d');
+      const gim = gg.createImageData(240,135);
+      const BANDS = [
+        {y0:0.00, y1:0.22, c:P.moss,  a:0.40},
+        {y0:0.20, y1:0.44, c:P.stone, a:0.34},
+        {y0:0.42, y1:0.63, c:P.slate, a:0.28},
+        {y0:0.61, y1:0.82, c:P.stone, a:0.36},
+        {y0:0.80, y1:1.00, c:P.moss,  a:0.42}
+      ];
+      for (let y=0;y<135;y++) for (let x=0;x<240;x++){
+        const u = y/135;
+        const n = fbm(x*0.075, y*0.11, 5.4, 3);
+        const n2 = fbm(x*0.20 + 3, y*0.17 + 7, 1.9, 2);
+        let col = [0,0,0], al = 0;
+        for (const b of BANDS){
+          // a wavy boundary: the stratum's top edge is noise-displaced
+          const edge = b.y0 + (n2-0.5)*0.07;
+          if (u >= edge && u < b.y1 + (n-0.5)*0.06){
+            const t = clamp((u-edge)/Math.max(0.001,(b.y1-edge)),0,1);
+            col = b.c; al = b.a*(0.30 + 0.70*n)*(1-Math.abs(t-0.35)*0.62);
+          }
+        }
+        const i = (y*240+x)*4;
+        gim.data[i] = col[0]; gim.data[i+1] = col[1]; gim.data[i+2] = col[2];
+        gim.data[i+3] = al*255;
+      }
+      gg.putImageData(gim,0,0);
+    }
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(groundCv, 0, 0, W, H);
+    ctx.restore();
+
+    // the weave: a low-opacity fbm field baked into the plate so the
+    // sheet reads as a membrane with grain in it, not a blank gradient
+    if (!weaveCv){
+      weaveCv = document.createElement('canvas');
+      weaveCv.width = 220; weaveCv.height = 130;
+      const wg = weaveCv.getContext('2d');
+      const wim = wg.createImageData(220,130);
+      for (let y=0;y<130;y++) for (let x=0;x<220;x++){
+        const n = fbm(x*0.035, y*0.035, 7.7, 3) * 0.62 + fbm(x*0.11, y*0.11, 2.3, 2)*0.38;
+        const a = clamp((n-0.42)*2.2, 0, 1);
+        const i = (y*220+x)*4;
+        wim.data[i]=58; wim.data[i+1]=82; wim.data[i+2]=70;
+        wim.data[i+3] = a*84;
+      }
+      wg.putImageData(wim,0,0);
+    }
+    ctx.save();
+    ctx.globalAlpha = 1.0;
+    ctx.drawImage(weaveCv, 0, 0, W, H);
+    ctx.restore();
+
+    // the cells ----------------------------------------------------------
+    // A cell is not a dot. It has two readings: how close the tear came
+    // (lit — the bright fur) and which side of the seam it sits on
+    // (band — a darker palm of bruise behind the lip).
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        const i = r*cols+c;
+        const v = clamp(lit[i],0,1);
+        const bd = band[i];
+        const t = thr[i];
+
+        if (v > 0.05) litCount++;
+        if (v < 0.05 && bd < -0.12) lostCount++;
+
+        const x = c*cell + cell*0.5, y = r*cell + cell*0.5;
+        const hs = cell*0.5 - 0.9*DPR;
+        const g  = grainc[i];
+        const st = clamp(deep[i],0,1);
+
+        // layer 1 — the stratum the cell is currently showing. this is
+        // the old rock of it: a colour between weathered stone (shallow)
+        // and a cold mineral green (deep), banded by the cell's own
+        // seed so the sheet reads as sediment rather than a fill.
+        const shallow = mix(P.moss, P.stone, clamp(t*0.9,0,1));
+        const mineral = mix(P.slate, P.sage, 0.30 + 0.55*g);
+        // the latent reading: even untorn, the sheet is not uniform —
+        // a slow fbm tide means some cells are already closer to showing
+        // than others, and the tide moves on its own clock.
+        const lat = clamp((fbm(c*0.11 + phase*0.13, r*0.11 - phase*0.09, 4.2, 3)-0.34)*1.9, 0, 1);
+        const lc = mix(shallow, mineral, clamp(st + lat*0.22, 0, 1));
+        const la = 0.30 + 0.12*g + st*0.60 + lat*0.26;
+        ctx.fillStyle = rgba(lc, la);
+        ctx.beginPath(); ctx.rect(x-hs,y-hs,hs*2,hs*2); ctx.fill();
+
+        // a fine sediment line across each stratum boundary: the sheet's
+        // own history visible only where a seam has let it be seen.
+        const boundary = 0.44 + 0.13*g;
+        if (st > boundary - 0.06 && st < boundary + 0.06){
+          ctx.strokeStyle = rgba(P.fog, 0.30 + 0.22*g);
+          ctx.lineWidth = 1*DPR;
+          ctx.beginPath();
+          ctx.moveTo(x-hs, y-hs + (g*2-1)*0.35*hs);
+          ctx.lineTo(x+hs/2, y+hs/2);
+          ctx.lineTo(x+hs, y+hs - (2*g-1)*0.4*hs);
+          ctx.stroke();
+        }
+
+        // the bruise: cold, behind the lip, where the tear has passed
+        if (bd < -0.02){
+          const ab = clamp(-bd,0,1);
+          const am = mix(mix(P.void, P.moss, 0.55), P.slate, clamp(ab*1.25,0,1));
+          ctx.fillStyle = rgba(am, ab*0.86*(0.8+0.2*g));
+          ctx.beginPath(); ctx.rect(x-hs,y-hs,hs*2,hs*2); ctx.fill();
+        }
+
+        // the lip: sage → rose → gold as the tear sits on the cell
+        if (v > 0.02){
+          const hot = clamp((v-0.28)/0.60, 0, 1);
+          const col = mix(mix(P.sage, P.rose, clamp(hot*1.7,0,1)),
+                          P.gold, clamp(hot*1.8-1.0,0,1));
+          const a = clamp(0.30 + v*0.62 + hot*0.28, 0, 1.0);
+          ctx.fillStyle = rgba(col, a);
+          ctx.beginPath(); ctx.rect(x-hs,y-hs,hs*2,hs*2); ctx.fill();
+          if (v > 0.62){
+            ctx.strokeStyle = rgba(P.gold, clamp((v-0.62)/0.38,0,1)*0.8);
+            ctx.lineWidth = 1*DPR;
+            ctx.strokeRect(x-hs,y-hs,hs*2,hs*2);
+          }
+          if (v > 0.80){
+            ctx.fillStyle = rgba(P.bone, clamp((v-0.80)/0.20,0,1)*0.55);
+            ctx.beginPath(); ctx.rect(x-hs*0.70,y-hs*0.70,hs*1.40,hs*1.40); ctx.fill();
+          }
+        }
+      }
+    }
+
+    // the seam itself: not a ruled line — a wet filament that shakes
+    // the way a tear does, bright at the point of contact and dying
+    // back toward the origin it started from.
+    for (const s of seams){
+      const ax = s.ax*DPR, ay = s.ay*DPR;
+      const ux = s.ux, uy = s.uy;
+      const reach = s.pos*DPR;
+      if (reach < 2) continue;
+      const endX = ax + ux*reach, endY = ay + uy*reach;
+
+      // the filament, walked in small steps so it can wobble
+      const steps = Math.max(6, Math.floor(reach/(6*DPR)));
+      const nx = -uy, ny = ux;
+      ctx.beginPath();
+      for (let k=0;k<=steps;k++){
+        const t = k/steps;
+        const px0 = ax + ux*reach*t, py0 = ay + uy*reach*t;
+        const wob = (vnoise(t*26 + s.born*0.01, 1.7, 9.1)-0.5)*5.2*DPR;
+        const ptx = px0 + nx*wob, pty = py0 + ny*wob;
+        if (k===0) ctx.moveTo(ptx,pty); else ctx.lineTo(ptx,pty);
+      }
+      // a soft wet halo under the filament: the tear is also a light
+      ctx.strokeStyle = rgba(P.sage,0.16);
+      ctx.lineWidth = 10*DPR;
+      ctx.filter = 'blur(6px)';
+      ctx.stroke();
+      ctx.filter = 'none';
+
+      const grad = ctx.createLinearGradient(ax,ay,endX,endY);
+      grad.addColorStop(0, rgba(P.sage,0.42));
+      grad.addColorStop(0.5, rgba(P.rose,0.72));
+      grad.addColorStop(1, rgba(P.gold,0.95));
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 2.0*DPR;
+      ctx.shadowColor = rgba(P.gold,0.85);
+      ctx.shadowBlur = 22*DPR;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // torn threads: short filaments the tear left hanging off its
+      // edge, each a hairline that fades a cell or two into the sheet
+      const nT = Math.max(2, Math.floor(s.len/110));
+      for (let k=0;k<nT;k++){
+        const tk = (k+0.5)/nT;
+        const base = tk*s.pos;
+        const bx0 = ax + ux*base*DPR, by0 = ay + uy*base*DPR;
+        const side = (k%2===0) ? 1 : -1;
+        const tl = (CELL*DPR)*(0.55 + 0.9*vnoise(k*3.1, s.born*0.001, 2.2));
+        const tx = bx0 + nx*side*tl, ty = by0 + ny*side*tl;
+        ctx.strokeStyle = rgba(P.rose, 0.20 + 0.18*vnoise(k*1.7, 5.5, 4.4));
+        ctx.lineWidth = 0.9*DPR;
+        ctx.beginPath();
+        ctx.moveTo(bx0, by0);
+        ctx.lineTo(tx + nx*side*tl*0.28, ty + ny*side*tl*0.28);
+        ctx.stroke();
+      }
+
+      // the origin's memory: a ring at where the first touch began,
+      // the only mark that does not travel
+      ctx.strokeStyle = rgba(P.sage, 0.22);
+      ctx.lineWidth = 0.9*DPR;
+      ctx.beginPath(); ctx.arc(ax, ay, 7*DPR + 5*DPR*Math.min(1,s.pos/Math.max(1,s.len)), 0, Math.PI*2); ctx.stroke();
+
+      // the two tips — the only honest marker of where the seam is
+      for (const tip of [[ax,ay],[endX,endY]]){
+        const r = 2.4*DPR;
+        const tg = ctx.createRadialGradient(tip[0],tip[1],0,tip[0],tip[1],r*5);
+        tg.addColorStop(0, rgba(P.bone,0.9));
+        tg.addColorStop(0.35, rgba(P.gold,0.36));
+        tg.addColorStop(1, rgba(P.gold,0));
+        ctx.fillStyle = tg;
+        ctx.beginPath(); ctx.arc(tip[0],tip[1],r*5,0,Math.PI*2); ctx.fill();
+      }
+    }
+
+    // the hand's live preview: the line you are currently drawing is
+    // already half a seam, wet and uncommitted.
+    if (dragging){
+      const dlen = Math.hypot(px-downX, py-downY);
+      if (dlen > 8){
+        const pv = ctx.createLinearGradient(downX*DPR,downY*DPR,px*DPR,py*DPR);
+        pv.addColorStop(0, rgba(P.sage,0.34));
+        pv.addColorStop(1, rgba(P.rose,0.62));
+        ctx.strokeStyle = pv;
+        ctx.lineWidth = 1.2*DPR;
+        ctx.shadowColor = rgba(P.rose,0.38);
+        ctx.shadowBlur = 10*DPR;
+        ctx.beginPath();
+        ctx.moveTo(downX*DPR,downY*DPR);
+        ctx.lineTo(px*DPR,py*DPR);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
+    }
+
+    // the hand: a crosshair that is only a thread — it is a line you
+    // are about to make, not a cursor.
+    if (dragging){
+      ctx.strokeStyle = rgba(P.bone,0.28);
+      ctx.lineWidth = 1*DPR;
+      ctx.setLineDash([4*DPR,5*DPR]);
+      ctx.beginPath();
+      ctx.moveTo(downX*DPR,downY*DPR);
+      ctx.lineTo(px*DPR,py*DPR);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // the reading of the line you are drawing: length + a small rune
+      ctx.fillStyle = rgba(P.gold,0.85);
+      ctx.beginPath();
+      ctx.arc(px*DPR,py*DPR,2.2*DPR,0,Math.PI*2);
+      ctx.fill();
+    } else if (pointerIn){
+      // idle: a faint ring where the hand is, saying "you could cut here"
+      ctx.strokeStyle = rgba(P.slate,0.35);
+      ctx.lineWidth = 1*DPR;
+      ctx.beginPath();
+      ctx.arc(px*DPR,py*DPR,7*DPR,0,Math.PI*2);
+      ctx.stroke();
+    }
+
+    return {litCount, lostCount};
+  }
+
+  /* ── the HUD ───────────────────────────────────────────────────── */
+  const els = {
+    wetN: document.getElementById('wetN'),
+    wetMeter: document.querySelector('#wetMeter i'),
+    seamLen: document.getElementById('seamLen'),
+    seamMeter: document.querySelector('#seamMeter i'),
+    sealedN: document.getElementById('sealedN'),
+    openedN: document.getElementById('openedN'),
+    cellsN: document.getElementById('cellsN'),
+    lostN: document.getElementById('lostN'),
+    state: document.getElementById('state')
+  };
+  let hudT = 0;
+  function updateHud(now, litCount, lostCount){
+    if (now - hudT < 90) return;
+    hudT = now;
+    els.wetN.textContent = wet.toFixed(2);
+    els.wetMeter.style.width = (wet*100).toFixed(0)+'%';
+    const maxOpen = seams.length ? Math.max(...seams.map(s=>s.pos/s.len)) : 0;
+    els.seamLen.textContent = (maxOpen*100).toFixed(0)+'%';
+    els.seamMeter.style.width = (maxOpen*100).toFixed(0)+'%';
+    els.sealedN.textContent = seamCount;
+    els.openedN.textContent = openCount;
+    els.cellsN.textContent = litCount;
+    els.lostN.textContent = lostCount;
+    if (stateDirty){
+      stateDirty = false;
+      if (seams.length === 0 && totalCuts === 0)
+        els.state.textContent = 'the sheet is whole — press and draw across it';
+      else if (seams.length === 0)
+        els.state.textContent = 'the seam has closed — the sheet is whole again';
+      else if (seams[0].phase === 'opening')
+        els.state.textContent = 'the tear is still travelling — it has not arrived';
+      else
+        els.state.textContent = 'the lips are closing — the last part to arrive is the first to seal';
+    }
+  }
+
+  /* ── main loop ─────────────────────────────────────────────────── */
+  let lastT = 0;
+  function frame(now){
+    if (!lastT) lastT = now;
+    const dt = Math.min(0.05, (now-lastT)/1000);
+    lastT = now;
+    phase += dt;
+
+    advanceSeams(dt, now);
+    project();
+    const {litCount, lostCount} = drawSheet(now);
+    updateHud(now, litCount, lostCount);
+
+    // the sheet speaks on the release of a real seam, occasionally
+    if (seams.length && seams[seams.length-1].phase === 'closing' &&
+        seams[seams.length-1].pos > seams[seams.length-1].len*0.5){
+      if (Math.random() < 0.008) speak(now);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  drawGrain();
+  addEventListener('resize', () => { resize(); });
+  resize();
+  requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>
