@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Tally — the last of a craft</title>
+<style>
+  :root{
+    --ash:#b9b3a6;
+    --chalk:#efe8d8;
+    --brass:#c9a24a;
+    --sawdust:#8a7b5c;
+    --dust:#5f5a4f;
+    --void:#0b0a09;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:
+      radial-gradient(120% 90% at 30% 8%, #23201a 0%, #141210 48%, #0b0a09 100%);
+    color:var(--ash);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+    cursor:crosshair;
+    touch-action:none;
+  }
+  #stage{position:fixed;inset:0}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+
+  /* the board's own light: a low lamp from the left */
+  #lamp{
+    position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(60% 80% at 14% 26%, rgba(201,162,74,.11), transparent 62%);
+    mix-blend-mode:screen;
+  }
+  #vignette{
+    position:fixed;inset:0;pointer-events:none;
+    box-shadow:inset 0 0 160px 40px rgba(0,0,0,.72);
+  }
+  #grain{
+    position:fixed;inset:-50%;pointer-events:none;opacity:.05;
+    background-image:radial-gradient(#fff 1px, transparent 1px);
+    background-size:3px 3px;
+    animation:breathe 9s ease-in-out infinite;
+  }
+  @keyframes breathe{0%,100%{transform:translate(0,0)}50%{transform:translate(1px,-1px)}}
+
+  .hud{
+    position:fixed;left:0;right:0;pointer-events:none;
+    display:flex;justify-content:space-between;align-items:flex-start;
+    padding:26px 30px;
+    letter-spacing:.16em;text-transform:uppercase;
+    font-size:10px;
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;
+    color:var(--sawdust);
+  }
+  .hud.top{top:0}
+  .hud.bottom{bottom:0;align-items:flex-end;letter-spacing:.1em;text-transform:none;font-size:11px}
+  #count{color:var(--brass);font-size:11px}
+  #whisper{
+    max-width:46ch;line-height:1.7;color:#7d7565;
+    font-family:"Iowan Old Style",Palatino,serif;
+    letter-spacing:0;text-transform:none;font-size:13px;
+    opacity:.92;transition:opacity .6s ease;
+  }
+  #title{
+    position:fixed;left:30px;top:50%;transform:translateY(-50%);
+    pointer-events:none;opacity:0;transition:opacity 1.8s ease;
+    max-width:26ch;
+  }
+  #title h1{
+    font-weight:400;font-size:clamp(30px,5vw,58px);
+    color:var(--chalk);letter-spacing:.06em;line-height:.98;
+  }
+  #title p{margin-top:14px;color:#8e8574;line-height:1.6;font-size:13px}
+  #title.show{opacity:1}
+  #seal{
+    position:fixed;left:50%;bottom:66px;transform:translateX(-50%);
+    padding:9px 18px;border:1px solid rgba(201,162,74,.5);
+    color:var(--brass);font-size:10px;letter-spacing:.28em;text-transform:uppercase;
+    font-family:ui-monospace,Menlo,monospace;
+    pointer-events:none;opacity:0;transition:opacity 1.2s ease;
+  }
+  #seal.show{opacity:1}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="lamp"></div>
+<div id="vignette"></div>
+<div id="grain"></div>
+
+<div class="hud top">
+  <div>BENCH · remaining stock<br><span id="count">0</span> pieces</div>
+  <div style="text-align:right">drag to draw a stroke<br>click a cut to erase it</div>
+</div>
+
+<div id="title">
+  <h1>Tally</h1>
+  <p>A craft you can finish. Four marks and a slash; the slash is the last of it.</p>
+</div>
+
+<div class="hud bottom">
+  <div id="whisper">Awaiting the hand.</div>
+  <div id="seal">closed</div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const cvs = document.getElementById('c');
+  const ctx = cvs.getContext('2d');
+  const countEl = document.getElementById('count');
+  const whisperEl = document.getElementById('whisper');
+  const sealEl = document.getElementById('seal');
+  const titleEl = document.getElementById('title');
+
+  let W = 0, H = 0, DPR = 1;
+  let T = 0;                     // seconds since load
+
+  // ---------------------------------------------------------------- state
+  // A "tally" is one bundle of up to 4 strokes + 1 slash, drawn by a hand
+  // that is trying to be the last hand. Every bundle is a craft dying.
+  const BUNDLE = 5;
+  const MAX_BUNDLES = 11;        // finite stock: the shop closes
+  const STOCK = BUNDLE * MAX_BUNDLES;
+
+  let pieces = [];               // completed stroke objects
+  let active = null;             // stroke being drawn right now
+  let bundleOpen = 0;            // strokes in the current bundle (0..4)
+  let bundlesDone = 0;
+  let closed = false;
+  let idle = 0;                  // seconds since last human gesture
+  let murmur = 0;                // 0..1 ghost pressure
+  let lastPointer = {x:0, y:0, t:0};
+  let shake = 0;
+
+  // dust motes in the lamp light
+  const motes = [];
+  const MOTES = 90;
+  for (let i = 0; i < MOTES; i++) {
+    motes.push({
+      x: Math.random(), y: Math.random(),
+      vx: (Math.random() - .5) * .00012,
+      vy: -Math.random() * .00008 - .00002,
+      r: Math.random() * 1.4 + .35,
+      p: Math.random() * 6.28
+    });
+  }
+
+  // the sound of a chalk mark: wet scratch, no samples
+  let audio = null;
+  function sound(freq, dur, gain) {
+    if (!audio) return;
+    const o = audio.createOscillator(), g = audio.createGain(), f = audio.createBiquadFilter();
+    o.type = 'sawtooth';
+    o.frequency.value = freq * (0.9 + Math.random() * .3);
+    f.type = 'bandpass';
+    f.frequency.value = 900 + Math.random() * 1800;
+    f.Q.value = 1.4;
+    g.gain.value = 0;
+    o.connect(f); f.connect(g); g.connect(audio.destination);
+    const now = audio.currentTime;
+    g.gain.linearRampToValueAtTime(gain, now + .012);
+    g.gain.exponentialRampToValueAtTime(.0001, now + dur);
+    o.start(now); o.stop(now + dur + .05);
+  }
+  function armAudio() {
+    if (audio) { if (audio.state === 'suspended') audio.resume(); return; }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audio = new AC();
+    } catch (e) { audio = null; }
+  }
+
+  // ---------------------------------------------------------------- sizing
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cvs.width = Math.floor(W * DPR);
+    cvs.height = Math.floor(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+
+  // ---------------------------------------------------------------- geometry
+  // A bundle lives in a cell of an 11-column grid; chalk marks stay honest.
+  function bundleOrigin(index) {
+    const cols = MAX_BUNDLES;
+    const pad = 74;
+    const cw = (W - pad * 2) / cols;
+    const cellX = pad + cw * index + cw * .5;
+    const cellY = H * .52 + ((index % 2) ? -1 : 1) * 26;
+    return { x: cellX, y: cellY, w: cw, h: 92 };
+  }
+
+  function newStroke(x0, y0) {
+    return {
+      pts: [{ x: x0, y: y0 }],
+      born: T,
+      slash: bundleOpen === 4,          // fifth mark closes the bundle
+      bundle: bundlesDone,
+      seed: Math.random() * 1000,
+      dead: false,
+      fade: 1
+    };
+  }
+
+  function pushPoint(s, x, y) {
+    const last = s.pts[s.pts.length - 1];
+    const dx = x - last.x, dy = y - last.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 5) return 0;
+    // limit stray length so a mark stays a mark
+    let nx = x, ny = y;
+    if (d > 26) { const k = 26 / d; nx = last.x + dx * k; ny = last.y + dy * k; }
+    s.pts.push({ x: nx, y: ny });
+    return Math.hypot(nx - last.x, ny - last.y);
+  }
+
+  function finishStroke() {
+    if (!active) return;
+    const s = active;
+    active = null;
+    if (s.pts.length < 3) return;            // a dab is not a mark
+    if (s.slash) {
+      bundlesDone++;
+      bundleOpen = 0;
+    } else {
+      bundleOpen++;
+    }
+    pieces.push(s);
+    idle = 0;
+    sound(s.slash ? 520 : 330, .16, .035);
+    if (bundlesDone >= MAX_BUNDLES) finish();
+    whisper();
+  }
+
+  function eraseNear(x, y) {
+    // the hand takes back a mark it has not committed to
+    let best = -1, bestD = 26;
+    for (let i = pieces.length - 1; i >= 0; i--) {
+      const s = pieces[i];
+      if (s.dead) continue;
+      for (let p = 0; p < s.pts.length; p += 2) {
+        const d = Math.hypot(s.pts[p].x - x, s.pts[p].y - y);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      if (best === i) break;
+    }
+    if (best >= 0) {
+      pieces[best].dead = true;
+      pieces[best].fade = 1;
+      sound(180, .2, .025);
+      shake = Math.min(1, shake + .35);
+      whisper();
+      // rewind the bundle arithmetic honestly
+      const wasSlash = pieces[best].slash;
+      if (wasSlash) bundlesDone = Math.max(0, bundlesDone - 1);
+      bundleOpen = Math.max(0, bundleOpen - (wasSlash ? 0 : 1));
+      closed = false; sealEl.classList.remove('show');
+      countEl.textContent = remaining();
+    }
+  }
+
+  function remaining() {
+    const drawn = bundlesDone * BUNDLE + bundleOpen;
+    return Math.max(0, STOCK - drawn);
+  }
+
+  // ---------------------------------------------------------------- the closing
+  function finish() {
+    closed = true;
+    sealEl.classList.add('show');
+    whisperEl.textContent = 'The stock is spent. The craft is now a memory.';
+    titleEl.classList.add('show');
+  }
+
+  function whisper() {
+    const left = remaining();
+    const lines = [
+      'Awaiting the hand.',
+      'Chalk on the board, board on the wall.',
+      'A stroke is a small confession.',
+      'Four, then the slash. Four, then the slash.',
+      'Each mark is one fewer tomorrow.',
+      'The slash is the part that says: that is all.',
+      'The board does not know it is a record.',
+      'Something is being counted that is not you.'
+    ];
+    if (left <= 0) return;
+    const idx = Math.min(lines.length - 1, Math.floor((T / 6 + murmur * 3) % lines.length));
+    whisperEl.style.opacity = .55;
+    setTimeout(() => { whisperEl.textContent = lines[idx]; whisperEl.style.opacity = .92; }, 240);
+  }
+
+  // ---------------------------------------------------------------- pointer
+  function pos(e) {
+    const r = cvs.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  cvs.addEventListener('pointerdown', (e) => {
+    armAudio();
+    if (closed) return;
+    cvs.setPointerCapture(e.pointerId);
+    const p = pos(e);
+    lastPointer = { x: p.x, y: p.y, t: performance.now() };
+    active = newStroke(p.x, p.y);
+    idle = 0;
+    if (bundleOpen === 4) {
+      // the closing slash has its own grammar: a quick diagonal across the bundle
+      const o = bundleOrigin(bundlesDone);
+      active.pts = [
+        { x: o.x - 42, y: o.y + 30 },
+        { x: o.x + 42, y: o.y - 30 }
+      ];
+    }
+  });
+
+  cvs.addEventListener('pointermove', (e) => {
+    const p = pos(e);
+    const now = performance.now();
+    const dt = Math.max(1, now - lastPointer.t);
+    const speed = Math.hypot(p.x - lastPointer.x, p.y - lastPointer.y) / dt;
+    lastPointer = { x: p.x, y: p.y, t: now };
+    idle = 0;
+    if (active) {
+      const moved = pushPoint(active, p.x, p.y);
+      if (moved > 12 && Math.random() < .5) sound(300 + speed * 400, .06, .012);
+      if (speed > .9) shake = Math.min(1, shake + .02);
+    }
+  });
+
+  cvs.addEventListener('pointerup', (e) => {
+    finishStroke();
+  });
+  cvs.addEventListener('pointercancel', () => { active = null; });
+
+  cvs.addEventListener('click', (e) => {
+    // a click without a drag is an erasure
+    if (closed) return;
+    const p = pos(e);
+    if (!active) eraseNear(p.x, p.y);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      // start the night over, but only the stock resets; the board remembers
+      pieces = []; active = null; bundleOpen = 0; bundlesDone = 0;
+      closed = false; sealEl.classList.remove('show'); titleEl.classList.remove('show');
+      countEl.textContent = remaining();
+    }
+  });
+
+  // ---------------------------------------------------------------- drawing
+  function chalkStroke(s, alpha) {
+    if (s.pts.length < 2) return;
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+    // dry-brush: many low-alpha passes with jitter
+    for (let pass = 0; pass < 4; pass++) {
+      ctx.beginPath();
+      const j = pass === 0 ? 0 : 1.6;
+      for (let i = 0; i < s.pts.length; i++) {
+        const p = s.pts[i];
+        const wob = Math.sin((p.x + s.seed) * .07 + i * .2) * j;
+        const x = p.x + (Math.random() - .5) * j * .6;
+        const y = p.y + wob + (Math.random() - .5) * j * .6;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = pass === 0
+        ? 'rgba(239,232,216,' + (0.34 * alpha) + ')'
+        : 'rgba(201,162,74,' + (0.07 * alpha) + ')';
+      ctx.lineWidth = pass === 0 ? 2.1 : 5.2;
+      ctx.stroke();
+    }
+
+    // falling powder: a few grains that fell off the stroke
+    ctx.fillStyle = 'rgba(239,232,216,' + (0.10 * alpha) + ')';
+    for (let i = 0; i < s.pts.length; i += 3) {
+      const p = s.pts[i];
+      for (let k = 0; k < 2; k++) {
+        const gx = p.x + (Math.random() - .5) * 7;
+        const gy = p.y + (Math.random() - .5) * 7 + ((T * 6 + i) % 14) * .12;
+        ctx.fillRect(gx, gy, 1, 1);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawBoard() {
+    // slate-paper ground with a faint dry grid, the way a tally board is ruled
+    ctx.save();
+    const g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, 'rgba(30,27,22,.55)');
+    g.addColorStop(1, 'rgba(14,13,11,.35)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.strokeStyle = 'rgba(138,123,92,.055)';
+    ctx.lineWidth = 1;
+    const step = Math.max(36, W / 40);
+    for (let x = 0; x < W; x += step) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    // one horizontal rule: the shelf the bundles hang from
+    ctx.strokeStyle = 'rgba(201,162,74,.10)';
+    ctx.beginPath();
+    ctx.moveTo(0, H * .52);
+    ctx.lineTo(W, H * .52);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawMotes() {
+    for (let i = 0; i < MOTES; i++) {
+      const m = motes[i];
+      m.x += m.vx + Math.sin(T * .35 + m.p) * .00006;
+      m.y += m.vy;
+      if (m.y < -.02) { m.y = 1.02; m.x = Math.random(); }
+      if (m.x < -.02) m.x = 1.02;
+      if (m.x > 1.02) m.x = -.02;
+      // only visible where the lamp reaches
+      const lampBias = 1 - Math.min(1, Math.abs(m.x * W - W * .18) / (W * .72));
+      const a = (.05 + lampBias * .16) * (.6 + .4 * Math.sin(T * .9 + m.p));
+      ctx.beginPath();
+      ctx.arc(m.x * W, m.y * H, m.r, 0, 6.283);
+      ctx.fillStyle = 'rgba(239,232,216,' + a.toFixed(3) + ')';
+      ctx.fill();
+    }
+  }
+
+  function drawGhost() {
+    // the pressure of a hand that is not there: the next mark, unborn
+    if (closed || active) return;
+    const o = bundleOrigin(bundlesDone);
+    const a = murmur * .16;
+    if (a <= .002) return;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(239,232,216,' + a.toFixed(3) + ')';
+    ctx.lineWidth = 1;
+    const n = bundleOpen;
+    for (let i = 0; i < 3; i++) {
+      const off = (n * 10 - 14) + i * 7;
+      ctx.beginPath();
+      ctx.moveTo(o.x - 24 + off, o.y - 30);
+      ctx.lineTo(o.x - 22 + off, o.y + 30);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawBundlesShadow() {
+    // the bundles already closed get a faint chalk box, the way counted things do
+    for (let b = 0; b < bundlesDone; b++) {
+      const o = bundleOrigin(b);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(138,123,92,.12)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(o.x - 50, o.y - 42);
+      ctx.lineTo(o.x - 50, o.y + 42);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // ---------------------------------------------------------------- loop
+  let last = performance.now(), acc = 0;
+  function frame(now) {
+    const dt = Math.min(.05, (now - last) / 1000);
+    last = now;
+    T += dt;
+
+    // idle: the board starts to want
+    if (!active) idle += dt;
+    const want = closed ? 0 : Math.min(1, Math.max(0, (idle - 3.5) / 16));
+    murmur += (want - murmur) * Math.min(1, dt * .7);
+    if (closed) murmur += (0 - murmur) * Math.min(1, dt * 1.2);
+
+    // slow exhale: faint global breath so the board is never dead still
+    const breath = 1 + Math.sin(T * .31) * .006;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    const sx = (Math.random() - .5) * shake * 2.2;
+    const sy = (Math.random() - .5) * shake * 2.2;
+    shake *= Math.pow(.02, dt);
+    ctx.translate(sx, sy);
+    ctx.scale(breath, breath);
+
+    ctx.clearRect(-10, -10, W + 20, H + 20);
+    drawBoard();
+    drawBundlesShadow();
+    drawMotes();
+    drawGhost();
+
+    // living strokes fade in; erased ones drift out and leave a stain
+    for (let i = 0; i < pieces.length; i++) {
+      const s = pieces[i];
+      const age = T - s.born;
+      const inA = Math.min(1, age / .55);
+      if (s.dead) {
+        s.fade -= dt * 1.6;
+        if (s.fade <= 0) { s.fade = 0; continue; }
+        chalkStroke(s, s.fade * .5);
+      } else {
+        chalkStroke(s, inA);
+        if (age < 2) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(201,162,74,' + ((1 - age / 2) * .30).toFixed(3) + ')';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(s.pts[0].x, s.pts[0].y);
+          ctx.lineTo(s.pts[s.pts.length - 1].x, s.pts[s.pts.length - 1].y);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    if (active) chalkStroke(active, 1);
+
+    // the cursor's own small ring of chalk light
+    if (!closed) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(lastPointer.x, lastPointer.y, 10 + Math.sin(T * 3) * 1.2, 0, 6.283);
+      ctx.strokeStyle = 'rgba(201,162,74,' + (0.16 + murmur * .12).toFixed(3) + ')';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    countEl.textContent = remaining();
+
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------------------------------------------------------- boot
+  resize();
+  countEl.textContent = remaining();
+  setTimeout(() => titleEl.classList.add('show'), 400);
+  setTimeout(() => titleEl.classList.remove('show'), 5200);
+  let whisperTimer = setInterval(() => { if (!closed) whisper(); }, 6000);
+  requestAnimationFrame((t) => { last = t; frame(t); });
+})();
+</script>
+</body>
+</html>
