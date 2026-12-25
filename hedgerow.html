@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Hedgerow — the ribbon of open field</title>
+<style>
+  :root{
+    --glint:#f4f8ff;
+    --moon:#e6edf6;
+    --ice:#c4d6e4;
+    --pale:#9bb2c4;
+    --fog:#5f7386;
+    --dusk:#2a3745;
+    --deep:#141d26;
+    --void:#05080c;
+    --moss:#a8c09a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:#05080c;
+    color:var(--pale);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+    cursor:none;
+    touch-action:none;
+  }
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+
+  #grain{
+    position:fixed;inset:-50%;pointer-events:none;opacity:.055;
+    background-image:radial-gradient(#fff 1px, transparent 1px);
+    background-size:3px 3px;
+    animation:drift 11s ease-in-out infinite;
+  }
+  @keyframes drift{0%,100%{transform:translate(0,0)}50%{transform:translate(1px,-1px)}}
+  #vignette{
+    position:fixed;inset:0;pointer-events:none;
+    box-shadow:inset 0 0 220px 58px rgba(0,0,0,.82);
+  }
+
+  .hud{
+    position:fixed;left:0;right:0;pointer-events:none;
+    display:flex;justify-content:space-between;align-items:flex-start;
+    padding:22px 28px;
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;
+    font-size:9px;letter-spacing:.20em;text-transform:uppercase;
+    color:rgba(95,115,134,.72);
+  }
+  .hud.top{top:0}
+  .hud.bottom{bottom:0;align-items:flex-end;text-transform:none;letter-spacing:.1em;font-size:10px}
+  .hud .r{text-align:right;color:rgba(95,115,134,.55)}
+  #width-read{color:rgba(214,228,242,.85);font-size:11px;letter-spacing:.16em}
+  #counts{color:rgba(155,178,196,.8);font-family:ui-monospace,Menlo,monospace}
+  #whisper{
+    max-width:42ch;line-height:1.8;color:rgba(125,147,170,.92);
+    font-family:"Iowan Old Style",Palatino,serif;
+    font-size:12.5px;letter-spacing:0;text-transform:none;
+    opacity:.94;transition:opacity .7s ease;
+  }
+  #title{
+    position:fixed;left:50%;top:9%;transform:translate(-50%,0);
+    text-align:center;pointer-events:none;
+    opacity:0;transition:opacity 2.4s ease;max-width:34ch;
+  }
+  #title h1{
+    font-weight:400;font-size:clamp(22px,3.1vw,34px);
+    color:var(--glint);letter-spacing:.22em;line-height:1;
+    text-shadow:0 0 46px rgba(200,222,244,.34);
+  }
+  #title p{margin-top:13px;color:rgba(155,178,196,.85);line-height:1.7;font-size:12px}
+  #title.show{opacity:1}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="grain"></div>
+<div id="vignette"></div>
+
+<div class="hud top">
+  <div>HEDGEROW<br><span id="width-read">1.00&times;</span></div>
+  <div class="r">hold to widen the gap<br>drag to move the mouth</div>
+</div>
+
+<div class="hud bottom">
+  <div id="whisper">The hedge is waiting to close.</div>
+  <div id="counts">through 0 · lost 0</div>
+</div>
+
+<div id="title">
+  <h1>Hedgerow</h1>
+  <p>Two miles of hedge. The field you walk through is only ever a gate's width wide.</p>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const cvs = document.getElementById('c');
+  const ctx = cvs.getContext('2d');
+  const widthRead = document.getElementById('width-read');
+  const whisperEl = document.getElementById('whisper');
+  const countEl = document.getElementById('counts');
+  const titleEl = document.getElementById('title');
+
+  let W = 0, H = 0, DPR = 1, T = 0;
+
+  // ------------------------------------------------------------ constants
+  // The ribbon is the *field*, the pale band of night between two hedge
+  // bodies. It is thin at rest and only the hold makes it walkable.
+  const GAP_MIN = 9;             // px of open field at rest
+  const GAP_MAX = 138;           // px at full hold
+  const HOLD_TIME = 1.50;        // seconds to reach full width
+  const FALL_TIME = 0.66;        // seconds the hedge takes to lean in again
+  const WALK = 58;               // px/s the hedge is walked along
+  const MOON_Y = 0.16;
+  const GATE_X = 0.50;           // the gatepost: where the throat sits
+
+  // ------------------------------------------------------------ state
+  let gapW = 24;
+  let hold = 0;
+  let holding = false;
+  let mouthY = 0.60, mouthTarget = 0.60;
+  let through = 0, lost = 0;
+  let walkerX = 0.0, walkerScored = false;
+  const WALKER_SPEED = 0.105;   // screens/s — one crossing every ~9.5s
+  let lastWhisper = -99;
+
+  // foliage: each leaf is a real ellipse with a lit top edge. We keep them in
+  // a wrapping list so the hedge is never rebuilt — it is walked.
+  const leaves = [];
+  for (let i = 0; i < 1500; i++) {
+    const side = i % 2 ? 1 : -1;
+    leaves.push({
+      x: Math.random() * 1.6,
+      depth: Math.pow(Math.random(), 1.7),
+      side: side,
+      r: 0.7 + Math.random() * 3.6,
+      rot: Math.random() * 6.283,
+      ph: Math.random() * 6.283,
+      bright: Math.random()
+    });
+  }
+
+  const ghosts = [];
+  const motes = [];
+  for (let i = 0; i < 90; i++) {
+    motes.push({
+      x: Math.random(), y: Math.random(),
+      vx: (Math.random() - .5) * .00009,
+      vy: -(Math.random() * .00005 + .00002),
+      r: Math.random() * 1.4 + .3,
+      p: Math.random() * 6.283
+    });
+  }
+
+  // ------------------------------------------------------------ sizing
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cvs.width = Math.floor(W * DPR);
+    cvs.height = Math.floor(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+
+  // ------------------------------------------------------------ noise
+  function hash1(n) { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); }
+  function noise1(x) {
+    const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
+    return hash1(i) * (1 - u) + hash1(i + 1) * u;
+  }
+  function fbm1(x) {
+    return noise1(x) * .58 + noise1(x * 2.03 + 4.7) * .27 + noise1(x * 4.11 + 9.1) * .15;
+  }
+
+  // ------------------------------------------------------------ the hedge face
+  // The hedge is closed along its whole length: a crack of a few pixels. At
+  // the gatepost the two faces part by the gap's current width, with a soft
+  // shoulder — so the opening is a *throat*, not a corridor.
+  function mouthWindow(x) {
+    const c = GATE_X;
+    const radius = .13 + (gapW / GAP_MAX) * .27;
+    const d = Math.abs(x - c) / radius;
+    if (d >= 1) return 0;
+    const k = 1 - d * d;
+    return k * k;
+  }
+  function faceEdge(x, side) {
+    const win = mouthWindow(x);
+    const half = (gapW / H) * .5;
+    const crack = 1.6 / H;
+    // the fringe: ragged, and it grows with the mouth so the opening is furred
+    const jag = (fbm1(x * 7.4 + side * 31.1 + T * .13) - .5) * (5 + half * 34) * .55;
+    return mouthY + side * (crack * (1 - win) + (half + crack) * win + jag / H);
+  }
+
+  // ------------------------------------------------------------ pointers
+  function pos(e) {
+    const r = cvs.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  }
+
+  let dragY = 0;
+  cvs.addEventListener('pointerdown', (e) => {
+    cvs.setPointerCapture(e.pointerId);
+    holding = true; dragY = pos(e).y;
+  });
+  cvs.addEventListener('pointermove', (e) => {
+    const p = pos(e);
+    if (holding) {
+      mouthTarget += (p.y - dragY) * .9;
+      mouthTarget = Math.max(.22, Math.min(.78, mouthTarget));
+      dragY = p.y;
+    }
+  });
+  function release() { holding = false; }
+  cvs.addEventListener('pointerup', release);
+  cvs.addEventListener('pointercancel', release);
+  window.addEventListener('blur', release);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === ' ') { e.preventDefault(); holding = true; }
+    if (e.key === 'r' || e.key === 'R') resetRun();
+  });
+  window.addEventListener('keyup', (e) => { if (e.key === ' ') holding = false; });
+
+  function resetRun() {
+    through = 0; lost = 0; ghosts.length = 0; gapW = 24; hold = 0;
+    holding = false; walkerX = 0; walkerScored = false;
+    updateCounts();
+    whisperEl.textContent = 'The hedge is waiting to close.';
+  }
+
+  // ------------------------------------------------------------ the walker
+  function updateWalker(dt) {
+    walkerX += WALKER_SPEED * dt;
+    if (walkerX > 1.05) { walkerX = -.05; walkerScored = false; }
+    if (!walkerScored && walkerX > GATE_X - .022 && walkerX < GATE_X + .030) {
+      walkerScored = true;
+      const halfPx = (faceEdge(GATE_X, 1) - faceEdge(GATE_X, -1)) * H * .5;
+      if (halfPx > 13) through++; else { lost++; addGhost(); }
+      updateCounts(); speak();
+    }
+  }
+
+  function drawWalker() {
+    const x = walkerX * W;
+    // it walks along the lower verge, just inside the hedge's lip
+    const y = faceEdge(walkerX, 1) * H - 3;
+    const bob = Math.sin(T * 4.4) * 1.3;
+    ctx.save();
+    // a long shadow thrown up into the ribbon
+    ctx.beginPath();
+    ctx.ellipse(x + 16, y - 2, 26, 2.6, 0, 0, 6.283);
+    ctx.fillStyle = 'rgba(0,0,0,.45)';
+    ctx.fill();
+    // coat
+    ctx.beginPath();
+    ctx.moveTo(x - 5.4, y + bob);
+    ctx.lineTo(x - 3.0, y - 19 + bob);
+    ctx.lineTo(x + 3.0, y - 19 + bob);
+    ctx.lineTo(x + 5.4, y + bob);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(7,11,16,.97)';
+    ctx.fill();
+    // hat brim
+    ctx.beginPath();
+    ctx.ellipse(x, y - 20 + bob, 6.4, 1.5, 0, 0, 6.283);
+    ctx.fillStyle = 'rgba(9,14,19,.97)';
+    ctx.fill();
+    // head, catching the moon
+    ctx.beginPath();
+    ctx.arc(x, y - 23 + bob, 2.9, 0, 6.283);
+    ctx.fillStyle = 'rgba(198,214,230,.42)';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ------------------------------------------------------------ ghosts
+  function addGhost() {
+    ghosts.push({ x: GATE_X, y: mouthY, w: 16 + gapW * .55, age: 0, life: 3.0 });
+  }
+  function drawGhosts(dt) {
+    for (let i = ghosts.length - 1; i >= 0; i--) {
+      const g = ghosts[i];
+      g.age += dt;
+      const a = Math.max(0, 1 - g.age / g.life);
+      if (a <= 0) { ghosts.splice(i, 1); continue; }
+      // a mouth that closed: two lips collapsing toward each other
+      const hw = g.w * a * .9;
+      const cy = g.y * H;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(168,192,154,' + (a * .30).toFixed(3) + ')';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(GATE_X * W - hw, cy - hw * .16);
+      ctx.lineTo(GATE_X * W + hw, cy - hw * .16);
+      ctx.moveTo(GATE_X * W - hw, cy + hw * .16);
+      ctx.lineTo(GATE_X * W + hw, cy + hw * .16);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(220,234,248,' + (a * .12).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.moveTo(GATE_X * W - hw * .6, cy);
+      ctx.lineTo(GATE_X * W + hw * .6, cy);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // ------------------------------------------------------------ prose
+  const LINES = [
+    'The hedge is a wall that keeps you. The field is a gate that lets you go.',
+    'A gap is only the distance between two things saying no.',
+    'Two miles of it. You never see the far side.',
+    'The hedge does not hate you. It simply grew this way.',
+    'Nothing has to push to close the field. It closes when you let go.',
+    'A gate is the hedge agreeing to a shape for one moment.',
+    'You are not the one walking through. You are the hold that makes the gap.',
+    'Everything the night wants is in the hedge. The field is the thin part.',
+    'The ribbon of open field: wide as your breath, long as you can keep it.'
+  ];
+  let lineIdx = 0;
+  function speak() {
+    if (T - lastWhisper < 2.8) return;
+    lastWhisper = T;
+    lineIdx = (lineIdx + 1 + Math.floor(Math.random() * (LINES.length - 1))) % LINES.length;
+    whisperEl.style.opacity = .35;
+    setTimeout(() => {
+      whisperEl.textContent = LINES[lineIdx];
+      whisperEl.style.opacity = .94;
+    }, 240);
+  }
+  function updateCounts() {
+    countEl.textContent = 'through ' + through + ' · lost ' + lost;
+  }
+
+  // ------------------------------------------------------------ drawing
+  function drawSky() {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#04070b');
+    g.addColorStop(.30, '#0a121a');
+    g.addColorStop(.60, '#101b26');
+    g.addColorStop(.84, '#0a1118');
+    g.addColorStop(1, '#04070a');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // stars, sparse, dimming toward the hedge line
+    for (let i = 0; i < 150; i++) {
+      const sx = hash1(i * 3.1) * W;
+      const sy = Math.pow(hash1(i * 7.7), 1.6) * H * .52;
+      const tw = .3 + .7 * Math.abs(Math.sin(T * (.35 + hash1(i) * .7) + i));
+      ctx.fillStyle = 'rgba(206,226,242,' + (tw * .32 * (1 - sy / (H * .55))).toFixed(3) + ')';
+      ctx.fillRect(sx, sy, 1, 1);
+    }
+
+    // the moon, veiled, high and right
+    const mx = W * .76, my = H * MOON_Y;
+    const halo = ctx.createRadialGradient(mx, my, 0, mx, my, H * .40);
+    halo.addColorStop(0, 'rgba(226,236,248,.26)');
+    halo.addColorStop(.28, 'rgba(186,210,228,.09)');
+    halo.addColorStop(1, 'rgba(186,210,228,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, W, H * .78);
+    ctx.beginPath();
+    ctx.arc(mx, my, H * .021, 0, 6.283);
+    ctx.fillStyle = 'rgba(232,240,250,.55)';
+    ctx.fill();
+  }
+
+  // ------------------------------------------------------------ the ribbon
+  // Drawn as the *negative* of the hedges: everything between the two faces.
+  // It is a pale field seen edge-on — bright through the middle, dying into
+  // the hedge's shadow above and below — and it runs the whole frame because
+  // the field goes on both ways. Only the gap is narrow.
+  function ribbonPath(step) {
+    ctx.beginPath();
+    ctx.moveTo(-4, faceEdge(0, -1) * H);
+    for (let x = 0; x <= W + 4; x += step) ctx.lineTo(x, faceEdge(x / W, -1) * H);
+    for (let x = W + 4; x >= -4; x -= step) ctx.lineTo(x, faceEdge(x / W, 1) * H);
+    ctx.closePath();
+  }
+
+  function drawField() {
+    const step = Math.max(6, W / 120);
+    ctx.save();
+    ribbonPath(step);
+
+    const topY = (mouthY - .17) * H, botY = (mouthY + .17) * H;
+    const g = ctx.createLinearGradient(0, topY, 0, botY);
+    g.addColorStop(0, 'rgba(26,38,50,0)');
+    g.addColorStop(.30, 'rgba(104,132,158,.52)');
+    g.addColorStop(.50, 'rgba(190,212,234,.78)');
+    g.addColorStop(.70, 'rgba(104,132,158,.52)');
+    g.addColorStop(1, 'rgba(26,38,50,0)');
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    // the field's own far hedge, a second smaller wall on the horizon inside
+    // the ribbon — so the strip is a place with depth, not a highlight
+    ctx.save();
+    ctx.clip();
+    ctx.beginPath();
+    for (let x = -4; x <= W + 4; x += step * 2) {
+      const hgt = (0.006 + fbm1(x * .010 + 91.3 + T * .02) * .046) * H;
+      const yy = (mouthY + .020) * H - hgt;
+      if (x < -4) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+    }
+    ctx.lineTo(W + 4, (mouthY + .17) * H);
+    ctx.lineTo(-4, (mouthY + .17) * H);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(9,15,22,.80)';
+    ctx.fill();
+
+    // a second, further line of hedge on the far horizon, fainter still
+    ctx.beginPath();
+    for (let x = -4; x <= W + 4; x += step * 2) {
+      const hgt = (0.004 + fbm1(x * .006 + 41.8 + T * .012) * .026) * H;
+      const yy = (mouthY + .030) * H - hgt;
+      if (x < -4) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+    }
+    ctx.strokeStyle = 'rgba(12,19,26,.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+    ctx.restore();
+  }
+
+  // ------------------------------------------------------------ the hedges
+  // Each hedge is a *body*: a dark mass from the frame edge to the face, with
+  // a lit furred rim and a deep body of leaves. The body must be visible, so
+  // it gets a graded dark that lifts toward the rim and a leaf mass that is
+  // really drawn — not implied.
+  function drawHedge(side) {
+    const step = Math.max(5, W / 130);
+    const nearEdge = (side < 0 ? faceEdge(.5, -1) : faceEdge(.5, 1)) * H;
+
+    ctx.save();
+    ctx.beginPath();
+    if (side < 0) {
+      ctx.moveTo(-4, -4);
+      for (let x = -4; x <= W + 4; x += step) ctx.lineTo(x, faceEdge(x / W, -1) * H);
+      ctx.lineTo(W + 4, -4);
+    } else {
+      ctx.moveTo(-4, H + 4);
+      for (let x = -4; x <= W + 4; x += step) ctx.lineTo(x, faceEdge(x / W, 1) * H);
+      ctx.lineTo(W + 4, H + 4);
+    }
+    ctx.closePath();
+
+    const g = ctx.createLinearGradient(0, side < 0 ? 0 : H, 0, nearEdge);
+    if (side < 0) {
+      g.addColorStop(0, 'rgba(6,10,14,1)');
+      g.addColorStop(.34, 'rgba(11,18,24,1)');
+      g.addColorStop(.62, 'rgba(18,27,34,1)');
+      g.addColorStop(.84, 'rgba(28,40,46,1)');
+      g.addColorStop(1, 'rgba(46,60,62,1)');
+    } else {
+      g.addColorStop(0, 'rgba(46,60,62,1)');
+      g.addColorStop(.16, 'rgba(28,40,46,1)');
+      g.addColorStop(.38, 'rgba(18,27,34,1)');
+      g.addColorStop(.66, 'rgba(11,18,24,1)');
+      g.addColorStop(1, 'rgba(6,10,14,1)');
+    }
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    // the leaf mass. Depth 0 is the rim, depth 1 the interior. Leaves are
+    // clumped by an fbm of their own x so the hedge has bushes in it.
+    const walk = (T * WALK) / Math.max(1, W);
+    for (let i = 0; i < leaves.length; i++) {
+      const l = leaves[i];
+      if (l.side !== side) continue;
+      let lx = ((l.x - walk) % 1.6 + 1.6) % 1.6;
+      if (lx > 1.04) continue;
+      const edge = faceEdge(lx, side) * H;
+
+      const bush = fbm1(lx * 9.2 + side * 13.7 + l.x * 3.1);
+      const inset = 1 + l.depth * (150 + l.depth * 80) + bush * 30 * l.depth;
+      const ly = edge + side * inset + Math.sin(T * .5 + l.ph) * 1.5;
+      if (ly < -30 || ly > H + 30) continue;
+
+      const lum = (1 - l.depth * .82) * (0.46 + l.bright * .58) * (0.58 + bush * .62);
+      const a = 0.24 + lum * 0.78;
+      if (a <= .03) continue;
+      const rr = Math.round(18 + lum * 118);
+      const gg = Math.round(32 + lum * 138);
+      const bb = Math.round(28 + lum * 112);
+
+      ctx.beginPath();
+      ctx.ellipse(
+        lx * W, ly,
+        l.r * (1.55 - l.depth * .65), l.r * (.70 - l.depth * .22),
+        l.rot + Math.sin(T * .28 + l.ph) * .22, 0, 6.283
+      );
+      ctx.fillStyle = 'rgba(' + rr + ',' + gg + ',' + bb + ',' + a.toFixed(3) + ')';
+      ctx.fill();
+
+      // the wet glint
+      if (l.depth < .34 && l.bright > .55) {
+        ctx.beginPath();
+        ctx.ellipse(lx * W - l.r * .3, ly - l.r * .22, l.r * .36, l.r * .17, -.6, 0, 6.283);
+        ctx.fillStyle = 'rgba(232,244,255,' + (lum * .60).toFixed(3) + ')';
+        ctx.fill();
+      }
+
+      // twig spine
+      if (l.depth < .55 && l.bright < .30) {
+        ctx.beginPath();
+        ctx.moveTo(lx * W, ly);
+        ctx.lineTo(lx * W + l.side * (6 + l.r * 4), ly + side * (8 + l.r * 5));
+        ctx.strokeStyle = 'rgba(3,6,9,' + (0.30 + l.depth * .40).toFixed(3) + ')';
+        ctx.lineWidth = .8;
+        ctx.stroke();
+      }
+    }
+    // deep foliage: big soft clumps that fill the body — the hedge is a mass
+    // of growth all the way to the top of the frame, not a gradient with a
+    // fringe on it. They scroll at a third of the rim's rate (parallax).
+    const walk2 = walk * .34;
+    for (let i = 0; i < 260; i++) {
+      const h1 = hash1(i * 5.3 + side * 2.7), h2 = hash1(i * 11.9 + side * 4.1);
+      let cxp = ((h1 - walk2) % 1.6 + 1.6) % 1.6;
+      if (cxp > 1.04) continue;
+      const edge = faceEdge(cxp, side) * H;
+      const depth = 0.28 + h2 * .72;
+      const cyp = edge + side * (30 + depth * 430);
+      if (cyp < -120 || cyp > H + 120) continue;
+      const rr = 42 + h2 * 88;
+      const a = 0.16 + (1 - depth) * 0.24;
+      const g2 = ctx.createRadialGradient(cxp * W, cyp, 0, cxp * W, cyp, rr);
+      g2.addColorStop(0, 'rgba(' + (16 + (1 - depth) * 26).toFixed(0) + ',' + (26 + (1 - depth) * 40).toFixed(0) + ',' + (26 + (1 - depth) * 34).toFixed(0) + ',' + a.toFixed(3) + ')');
+      g2.addColorStop(1, 'rgba(10,16,20,0)');
+      ctx.fillStyle = g2;
+      ctx.beginPath();
+      ctx.arc(cxp * W, cyp, rr, 0, 6.283);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // the rim: a lit moss lip along the whole face, brighter where the mouth
+    // is, plus a looser fringe just inside it to fur the edge
+    ctx.save();
+    ctx.beginPath();
+    for (let x = -4; x <= W + 4; x += step) {
+      const yy = faceEdge(x / W, side) * H + side * 1.2;
+      if (x < -4) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+    }
+    ctx.strokeStyle = 'rgba(196,220,182,.42)';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    ctx.beginPath();
+    for (let x = -4; x <= W + 4; x += step) {
+      const yy = faceEdge(x / W, side) * H + side * (4 + fbm1(x * .06 + side * 7 + T * .4) * 10);
+      if (x < -4) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+    }
+    ctx.strokeStyle = 'rgba(150,180,150,.20)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawMouthGlow() {
+    // light spilling out of the throat onto the hedge that makes it
+    const wx = GATE_X * W, wy = mouthY * H;
+    const rx = W * (.13 + (gapW / GAP_MAX) * .26);
+    const ry = gapW * .5 + 30;
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const g = ctx.createRadialGradient(wx, wy, 0, wx, wy, rx);
+    g.addColorStop(0, 'rgba(190,214,236,.12)');
+    g.addColorStop(.5, 'rgba(150,178,204,.055)');
+    g.addColorStop(1, 'rgba(120,150,180,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(wx, wy, rx, ry * 2.1, 0, 0, 6.283);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawMotes() {
+    for (let i = 0; i < motes.length; i++) {
+      const m = motes[i];
+      m.x += m.vx + Math.sin(T * .3 + m.p) * .00005;
+      m.y += m.vy;
+      if (m.y < -.03) { m.y = 1.03; m.x = Math.random(); }
+      if (m.x < -.03) m.x = 1.03;
+      if (m.x > 1.03) m.x = -.03;
+      const dy = Math.abs(m.y - mouthY);
+      const near = Math.max(0, 1 - dy / .28);
+      const a = (.02 + near * .20) * (.55 + .45 * Math.sin(T * .9 + m.p));
+      ctx.beginPath();
+      ctx.arc(m.x * W, m.y * H, m.r, 0, 6.283);
+      ctx.fillStyle = 'rgba(214,232,248,' + a.toFixed(3) + ')';
+      ctx.fill();
+    }
+  }
+
+  // ------------------------------------------------------------ loop
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(.05, (now - last) / 1000);
+    last = now; T += dt;
+
+    if (holding) hold = Math.min(1, hold + dt / HOLD_TIME);
+    else hold = Math.max(0, hold - dt / FALL_TIME);
+    // easeOutCubic: the first third of a hold buys most of the width
+    const e = 1 - Math.pow(1 - hold, 3);
+    let target = GAP_MIN + (GAP_MAX - GAP_MIN) * e;
+    // when the hand is off, the hedge leans in past the resting crack
+    if (!holding) target *= .78 + .22 * Math.min(1, hold * 2.5);
+    gapW += (target - gapW) * Math.min(1, dt * 9);
+
+    mouthY += (mouthTarget - mouthY) * Math.min(1, dt * 3.6);
+    updateWalker(dt);
+
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    drawSky();
+    drawField();
+    drawMouthGlow();
+    drawGhosts(dt);
+    drawHedge(-1);
+    drawHedge(1);
+    drawWalker();
+    drawMotes();
+
+    widthRead.textContent = (gapW / GAP_MIN).toFixed(2) + '\u00d7';
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  updateCounts();
+  setTimeout(() => titleEl.classList.add('show'), 500);
+  setTimeout(() => titleEl.classList.remove('show'), 5600);
+  requestAnimationFrame((t) => { last = t; frame(t); });
+})();
+</script>
+</body>
+</html>
