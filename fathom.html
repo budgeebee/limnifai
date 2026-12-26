@@ -1,0 +1,833 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Fathom — the sound station</title>
+<style>
+  :root{
+    --paper:#f4efe6;
+    --bone:#fcfaf4;
+    --ash:#d6ccbe;
+    --ink:#111014;
+    --ink-soft:#4a4640;
+    --faint:#a89e8f;
+    --ember:#e4572e;
+    --brass:#b08a3e;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+    touch-action:none;
+  }
+  #grain{
+    position:fixed;inset:0;pointer-events:none;z-index:40;opacity:.30;
+    mix-blend-mode:multiply;
+    background-image:radial-gradient(rgba(17,16,20,.55) .6px, transparent .7px);
+    background-size:3px 3px;
+  }
+  #grain.second{
+    opacity:.15;background-size:5px 5px;
+    background-image:radial-gradient(rgba(17,16,20,.5) .6px, transparent .8px);
+    background-position:1px 2px;
+  }
+  #edge{
+    position:fixed;inset:0;pointer-events:none;z-index:38;
+    box-shadow:inset 0 0 190px 46px rgba(17,16,20,.28);
+  }
+
+  main{
+    position:fixed;inset:0;
+    display:grid;
+    grid-template-rows:auto auto 1fr auto;
+    padding:24px 34px 20px;
+  }
+
+  header{
+    display:flex;justify-content:space-between;align-items:flex-start;
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;
+    font-size:9px;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--faint);
+  }
+  header .plate{color:var(--ink);line-height:1.7}
+  header .plate b{font-weight:400;letter-spacing:.30em}
+  header .r{text-align:right;line-height:1.9;white-space:nowrap}
+  header .r span{color:var(--ink-soft)}
+
+  /* ---------- the trace ---------- */
+  #scope-wrap{
+    position:relative;
+    display:flex;flex-direction:column;
+    padding:14px 0 0;
+  }
+  #scope{
+    display:block;width:100%;max-width:1120px;margin:0 auto;
+    height:min(30vh,236px);
+  }
+  #ticks{
+    max-width:1120px;width:100%;margin:3px auto 0;
+    display:flex;justify-content:space-between;
+    font-family:ui-monospace,Menlo,monospace;
+    font-size:8.5px;letter-spacing:.14em;color:var(--faint);
+    text-transform:uppercase;
+  }
+  #ticks .lit{color:var(--ember)}
+
+  /* ---------- the reading ---------- */
+  #reading{
+    max-width:1120px;width:100%;margin:0 auto;
+    display:grid;grid-template-columns:auto 1fr auto;align-items:end;gap:22px;
+    padding:2px 0 8px;
+  }
+  #fathoms{
+    font-family:"Iowan Old Style",Palatino,serif;
+    font-size:clamp(30px,5.2vw,52px);line-height:.88;
+    letter-spacing:-.01em;color:var(--ink);
+    font-variant-numeric:tabular-nums;
+    min-width:2.6em;
+  }
+  #fathoms small{
+    font-size:.26em;letter-spacing:.24em;
+    font-family:ui-monospace,Menlo,monospace;color:var(--faint);
+    display:block;margin-top:8px;text-transform:uppercase;
+  }
+  #between{
+    font-size:12.5px;line-height:1.78;color:var(--ink-soft);
+    max-width:54ch;padding-bottom:2px;
+  }
+  #between em{font-style:italic;color:var(--ink)}
+  #state{
+    font-family:ui-monospace,Menlo,monospace;
+    font-size:9px;letter-spacing:.18em;text-transform:uppercase;
+    color:var(--faint);text-align:right;line-height:2;
+    white-space:nowrap;
+  }
+  #state .on{color:var(--ember)}
+
+  /* ---------- transcript ---------- */
+  #transcript{
+    max-width:1120px;width:100%;margin:0 auto;
+    overflow-y:auto;
+    border-top:1px solid rgba(17,16,20,.14);
+    padding:9px 2px 0;
+    font-size:12px;line-height:1.62;color:var(--ink-soft);
+    scrollbar-width:thin;scrollbar-color:var(--ash) transparent;
+  }
+  #transcript p{margin-bottom:2px;white-space:pre-wrap}
+  #transcript .you{color:var(--ink)}
+  #transcript .you::before{content:"\203A  ";color:var(--ember)}
+  #transcript .reply{color:var(--ink-soft)}
+  #transcript .heard{color:var(--faint);font-style:italic}
+  #transcript .eighth{color:var(--ember);letter-spacing:.04em}
+
+  /* ---------- input ---------- */
+  #line{
+    max-width:1120px;width:100%;margin:0 auto;
+    display:flex;align-items:center;gap:10px;
+    border-top:1px solid rgba(17,16,20,.22);
+    padding-top:9px;
+  }
+  #prompt{color:var(--ember);font-size:13px;font-family:ui-monospace,Menlo,monospace}
+  #cmd{
+    flex:1;background:none;border:0;outline:none;
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;
+    font-size:13px;letter-spacing:.04em;color:var(--ink);
+    caret-color:var(--ember);
+  }
+  #cmd::placeholder{color:var(--faint);letter-spacing:.13em;font-size:11px;text-transform:uppercase}
+  #hint{
+    font-family:ui-monospace,Menlo,monospace;
+    font-size:8.5px;letter-spacing:.15em;text-transform:uppercase;color:var(--faint);
+    white-space:nowrap;
+  }
+
+  #title{
+    position:fixed;left:50%;top:46%;transform:translate(-50%,-50%);
+    text-align:center;pointer-events:none;z-index:30;
+    opacity:0;transition:opacity 2.2s ease;
+  }
+  #title h1{
+    font-weight:400;font-size:clamp(26px,4.2vw,44px);
+    letter-spacing:.34em;color:var(--ink);
+  }
+  #title p{
+    margin-top:14px;font-size:11.5px;letter-spacing:.16em;
+    color:var(--faint);text-transform:uppercase;
+    font-family:ui-monospace,Menlo,monospace;
+  }
+  @media (max-width:760px){
+    main{padding:16px 18px 12px}
+    #reading{grid-template-columns:1fr auto;grid-template-rows:auto auto;gap:10px 14px}
+    #between{grid-column:1/3;max-width:none;font-size:11.5px}
+    #transcript{font-size:11px}
+    #hint{display:none}
+    #scope{height:24vh}
+  }
+</style>
+</head>
+<body>
+<canvas id="scope"></canvas>
+<div id="grain"></div>
+<div id="grain" class="second"></div>
+<div id="edge"></div>
+
+<main>
+  <header>
+    <div class="plate"><b>FATHOM</b> — sound station no. 3<br><span id="access">not yet in the water</span></div>
+    <div class="r">
+      <span id="temp-read">surface 18.0&deg;</span><br>
+      <span id="time-read">00:00</span>
+    </div>
+  </header>
+
+  <div id="scope-wrap">
+    <div id="ticks">
+      <span id="t0">0</span><span id="t1">3</span><span id="t2">6</span>
+      <span id="t3">9</span><span id="t4">12</span><span id="t5">15</span>
+      <span id="t6">18</span><span id="t7">21</span><span id="t8">24</span>
+      <span id="t9">27</span><span id="t10">30</span>
+    </div>
+  </div>
+
+  <div id="reading">
+    <div id="fathoms">&mdash;<small>fathoms</small></div>
+    <div id="between">The sound station is a small grey brick hut at the end of the causeway, and the tide is out in both directions. A brass line goes down from the sill into water the colour of a held breath.</div>
+    <div id="state">line <span class="on" id="s-line">0.0</span> m<br>soundings <span id="s-count">0</span><br>kept <span id="s-kept">0</span> &middot; lost <span id="s-lost">0</span></div>
+  </div>
+
+  <div id="transcript" aria-live="polite"></div>
+
+  <div id="line">
+    <span id="prompt">&#8250;</span>
+    <input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="try: look · sound · hold · let go">
+    <span id="hint">hold SPACE or the pointer to keep the line</span>
+  </div>
+</main>
+
+<div id="title"><h1>FATHOM</h1><p>a line you owe the water</p></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ==================================================================
+  // FATHOM — a sound station at the mouth of a bay.
+  //
+  // The verb is SOUND. Every sounding drops a bell and sends a length
+  // of line out to a depth the hut cannot see. The echo comes back
+  // after a time set by that depth, and the line only holds ground if
+  // the hand is still OPEN at the instant the echo returns. A hand
+  // that has closed on the line at that moment keeps it; a hand that
+  // has let go has let the water keep the sounding, and the water
+  // never gives it back — the fathom scale only ever comes back up a
+  // quarter of what was lost.
+  //
+  // There is no fail state. There is only what the line is carrying.
+  // ==================================================================
+
+  const PAPER = '#f4efe6', BONE = '#fcfaf4', ASH = '#d6ccbe',
+        INK = '#111014', INK_SOFT = '#4a4640', FAINT = '#a89e8f',
+        EMBER = '#e4572e', BRASS = '#b08a3e';
+
+  const cvs = document.getElementById('scope');
+  const ctx = cvs.getContext('2d');
+  let W = 0, H = 0, DPR = 1;
+
+  // ------------------------------------------------------------------
+  // STATE
+  // ------------------------------------------------------------------
+  const S = {
+    holding: false,
+    weight: 0,          // 0..1  how much line is paid out and loaded
+    fathoms: 0,         // where the line rests now — the water gives it back only slowly
+    deepest: 0,         // the deepest it has ever been let to
+    soundings: 0,
+    kept: 0,
+    lost: 0,
+    started: false,
+    time: 0,
+    echoes: [],         // {t0, arrival, depth, resolved:false}
+    ripples: [],        // {t, depth}
+    marks: [],          // {fathom, t, kept}
+    pending: [],        // delayed prose {at, text, cls}
+    lastSounding: -99,
+    lastSpeak: -99,
+    shake: 0,
+    deep: 0             // visual depth of the bell (0..30)
+  };
+
+  const MIN_ECHO = 1.35;
+  const ECHO_SLOPE = 0.26;   // seconds of return per fathom
+  const MAX_FATHOM = 30;
+  const LOST_CEILING = 2.5;  // no echo ever comes back from below this
+
+  // ------------------------------------------------------------------
+  // CANVAS
+  // ------------------------------------------------------------------
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    const r = cvs.getBoundingClientRect();
+    W = Math.max(320, Math.round(r.width * DPR));
+    H = Math.max(120, Math.round(r.height * DPR));
+    cvs.width = W; cvs.height = H;
+  }
+  window.addEventListener('resize', resize);
+
+  // ------------------------------------------------------------------
+  // THE TAPE
+  //
+  // A pen-recorder strip. The band is depth (0 at the top of the
+  // scale, 30 at the bottom) and the ink is the line's TENSION, read
+  // live as a pen offset from the strip's centre. Nothing here is
+  // history: the strip is overwritten left-to-right and the oldest
+  // second falls off the left edge, which is the one place the piece
+  // has an arrow of time. The echo, when it is in flight, is a ring
+  // travelling out along the depth axis and back down the paper.
+  // ------------------------------------------------------------------
+  const TAPE_N = 560;
+  const tape = new Float32Array(TAPE_N);
+  let tapeLen = 0;
+
+  function pushTape(v) {
+    if (tapeLen < TAPE_N) { tape[tapeLen++] = v; }
+    else { tape.copyWithin(0, 1); tape[TAPE_N - 1] = v; }
+  }
+
+  function draw() {
+    const w = W / DPR, h = H / DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(0, 0, w, h);
+
+    const midY = h * 0.50;
+    const amp = h * 0.36;
+
+    // --- the depth axis: 0 at top, 30 at bottom
+    ctx.strokeStyle = 'rgba(17,16,20,.14)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, midY - amp); ctx.lineTo(w, midY - amp);
+    ctx.moveTo(0, midY + amp); ctx.lineTo(w, midY + amp);
+    ctx.stroke();
+
+    // --- wall ticks at every 3 fathoms
+    ctx.fillStyle = 'rgba(17,16,20,.24)';
+    for (let f = 0; f <= MAX_FATHOM; f += 3) {
+      const y = midY - amp + (f / MAX_FATHOM) * amp * 2;
+      const long = f % 9 === 0;
+      ctx.fillRect(0, y, long ? 11 : 6, 1);
+    }
+
+    // --- the trace: pen offset from the centre line
+    if (tapeLen > 1) {
+      ctx.beginPath();
+      for (let i = 0; i < tapeLen; i++) {
+        const x = (i / (TAPE_N - 1)) * w;
+        const y = midY + tape[i] * amp * 0.62;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = S.holding ? 'rgba(17,16,20,.84)' : 'rgba(17,16,20,.36)';
+      ctx.lineWidth = S.holding ? 1.7 : 1.15;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      // the pen itself, at the right margin
+      const hx = ((tapeLen - 1) / (TAPE_N - 1)) * w;
+      const hy = midY + tape[tapeLen - 1] * amp * 0.62;
+      ctx.beginPath();
+      ctx.arc(hx, hy, S.holding ? 3.5 : 2.0, 0, Math.PI * 2);
+      ctx.fillStyle = S.holding ? EMBER : 'rgba(17,16,20,.5)';
+      ctx.fill();
+    }
+
+    // --- marks: every sounding the line remembers, as a notch at its depth
+    for (const m of S.marks) {
+      const age = S.time - m.t;
+      if (age > 26) continue;
+      const y = midY - amp + (m.fathom / MAX_FATHOM) * amp * 2;
+      const a = Math.min(0.5, 0.5 * (1 - age / 26));
+      ctx.fillStyle = m.kept
+        ? `rgba(228,87,46,${a})`
+        : `rgba(17,16,20,${a * 0.7})`;
+      ctx.fillRect(0, y - 1, 3.5, 2);
+      ctx.fillRect(w - 3.5, y - 1, 3.5, 2);
+    }
+
+    // --- echoes in flight: a ring travelling out to the depth, then back
+    for (const e of S.echoes) {
+      if (e.resolved) continue;
+      const p = Math.min(1, e.t / e.arrival);
+      const y = midY - amp + (e.depth / MAX_FATHOM) * amp * 2;
+      const r = 3 + 22 * Math.sin(p * Math.PI * 0.5);
+      ctx.beginPath();
+      ctx.arc(w * 0.5, y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(228,87,46,${0.55 * (1 - p * 0.5)})`;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      // the falling line of the bell
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, midY - amp);
+      ctx.lineTo(w * 0.5, midY - amp + (e.depth / MAX_FATHOM) * amp * 2 * p);
+      ctx.strokeStyle = `rgba(17,16,20,${0.18})`;
+      ctx.stroke();
+    }
+
+    // --- the gauge at the left: how much line is paid out
+    const gw = 2.5;
+    ctx.fillStyle = 'rgba(17,16,20,.10)';
+    ctx.fillRect(4, midY - amp, gw, amp * 2);
+    ctx.fillStyle = S.holding ? EMBER : 'rgba(17,16,20,.42)';
+    const gh = amp * 2 * S.weight;
+    ctx.fillRect(4, midY + amp - gh, gw, gh);
+
+    // --- a faint "no echo below" band at the bottom of the scale
+    ctx.fillStyle = 'rgba(17,16,20,.045)';
+    const depthFloor = midY - amp + (MAX_FATHOM - LOST_CEILING) / MAX_FATHOM * amp * 2;
+    ctx.fillRect(0, depthFloor, w, midY + amp - depthFloor);
+  }
+
+  // ------------------------------------------------------------------
+  // SOUND — the bell is a small brass strike, synthesised
+  // ------------------------------------------------------------------
+  let AC = null;
+  function audio() {
+    if (AC) return AC;
+    try { AC = new (window.AudioContext || window.webkitAudioContext)(); }
+    catch (e) { AC = null; }
+    return AC;
+  }
+
+  function strike(freq, gain, dur) {
+    const ac = audio();
+    if (!ac) return;
+    if (ac.state === 'suspended') ac.resume();
+    const t = ac.currentTime;
+    const D = dur || 1.9;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + D);
+    g.connect(ac.destination);
+
+    [1, 2.41, 3.77].forEach((m, i) => {
+      const o = ac.createOscillator();
+      o.type = i === 0 ? 'sine' : 'triangle';
+      o.frequency.value = freq * m * (1 + (i % 2 ? 0.004 : -0.003));
+      const og = ac.createGain();
+      og.gain.setValueAtTime(i === 0 ? 1 : 0.24 / (i + 1), t);
+      o.connect(og); og.connect(g);
+      o.start(t); o.stop(t + D + 0.1);
+    });
+
+    const nb = ac.createBufferSource();
+    const len = Math.floor(ac.sampleRate * 0.05);
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    nb.buffer = buf;
+    const bpf = ac.createBiquadFilter();
+    bpf.type = 'bandpass'; bpf.frequency.value = 1750; bpf.Q.value = 1.1;
+    const ng = ac.createGain(); ng.gain.value = 0.2;
+    nb.connect(bpf); bpf.connect(ng); ng.connect(ac.destination);
+    nb.start(t);
+  }
+
+  // ------------------------------------------------------------------
+  // PROSE
+  // ------------------------------------------------------------------
+  const LOOK = [
+    'A grey brick hut, one room, a bench worn to a shine by other arms. The line leaves through a brass eyelet in the sill and goes down at a slight angle, as if pulled by something patient.',
+    'The tide has drawn back and left the causeway shining in patches. Out past the mouth the water is flat enough to read. The bell-pull is beside the door, at the height a seated child would need.',
+    'The hut has no window to the sea — only the line, going down, and the marks on the wall where other people have sounded it.'
+  ];
+
+  const LISTEN = [
+    'Under the hut, a low knocking — not the line. Something farther out, keeping its own time.',
+    'The echo comes back from a depth that does not match the depth you sent it to. The line is longer than the water.',
+    'A slow scrape under the floor. Nobody in the hut looks up.',
+    'The water is thinking about your sounding. It is taking longer than you would like.'
+  ];
+
+  const QUIET = [
+    'The hut settles. The line does not.',
+    'A gull, one, somewhere above the causeway. Then nothing.',
+    'The tide makes its small adjustments along the stone.',
+    'The bell-pull hangs still. It is the only thing in the room with a job.',
+    'The line breathes once, very slightly, and is still.'
+  ];
+
+  const SOUND_LINES = [
+    'The bell leaves your hand and goes down. The water does not rush.',
+    'You let it fall. The line goes out of the hut and into the sound, and keeps going.',
+    'The bell is down. A slow weight follows it out along your palm.',
+    'Something small and brass goes over the sill and the line starts to pay out.',
+    'The bell drops. It is a long way to anything.'
+  ];
+
+  const ECHO_KEPT = [
+    'The echo comes back to an open hand. The line holds what it was given.',
+    'It returns. Your hands are where they were, and the line notices.',
+    'The echo arrives at an open hand, and the knot you tied years ago takes the strain.',
+    'It comes back from below. You are still open. The string is warm now.'
+  ];
+
+  const ECHO_LOST = [
+    'It returns to a closed hand — with no room in it. The line lets go of it.',
+    'Your hand found something to hold and held it. The sounding goes back to the water.',
+    'The echo arrives, finds you holding nothing, and slides off.',
+    'You had it, and then you closed on it. The bell goes back.'
+  ];
+
+  const ECHO_LOST_DEEP = [
+    'Something comes back from that deep with you closed around it, and the water simply takes it again.',
+    'That far down, a closed hand is only a thing to lose. The echo goes past you.',
+    'The water tells you, in the only way it has, that you were not open when it arrived.'
+  ];
+
+  const TOO_DEEP = [
+    'You pay out past the place echoes come back from. The line goes on, and the last of it goes slack in your hand.',
+    'The line reaches a depth the water will not return from. It keeps going anyway, and something in your hand has gone quiet.',
+    'Nothing comes back from below there. You feel the line stop being a line and become a thing left behind.'
+  ];
+
+  function say(text, cls) {
+    const p = document.createElement('p');
+    p.className = cls || 'reply';
+    p.textContent = text;
+    const tr = document.getElementById('transcript');
+    tr.appendChild(p);
+    tr.scrollTop = tr.scrollHeight;
+    while (tr.children.length > 70) tr.removeChild(tr.firstChild);
+  }
+
+  let poolIdx = {};
+  function pick(arr, key) {
+    const k = key || arr[0].length;
+    let i = poolIdx[k] || 0;
+    if (i >= arr.length) i = 0;
+    poolIdx[k] = i + 1;
+    return arr[i];
+  }
+
+  // ------------------------------------------------------------------
+  // ECHOES
+  // ------------------------------------------------------------------
+  function resolveEcho(e) {
+    e.resolved = true;
+    const kept = S.holding;
+    if (kept) {
+      S.kept++;
+      // a kept echo buys a little weight and a little depth
+      S.weight = Math.min(1, S.weight + 0.08);
+      S.marks.push({ fathom: e.depth, t: S.time, kept: true });
+      say(pick(ECHO_KEPT, 'ek'), 'reply');
+      strike(329.63, 0.07, 1.4);
+      document.getElementById('access').textContent = 'the line is held';
+    } else {
+      S.lost++;
+      S.marks.push({ fathom: e.depth, t: S.time, kept: false });
+      const deep = e.depth > 18;
+      say(deep ? pick(ECHO_LOST_DEEP, 'eld') : pick(ECHO_LOST, 'el'), 'reply');
+      strike(155.56, 0.055, 2.2);
+      // the water keeps it: the line comes back shorter than it went out,
+      // and a line that has been kept short cannot be let out to the same
+      // depth again on the next try — the step is measured from where it
+      // now rests, not from where it once reached.
+      const loss = Math.max(0.9, e.depth * 0.13);
+      S.fathoms = Math.max(0, S.fathoms - loss);
+      S.weight = Math.max(0, S.weight - 0.12);
+      document.getElementById('access').textContent = 'the line went slack';
+    }
+  }
+
+  function processEchoes() {
+    for (const e of S.echoes) {
+      if (e.resolved) continue;
+      e.t = S.time - e.t0;
+      if (e.t >= e.arrival) {
+        resolveEcho(e);
+      }
+    }
+    S.echoes = S.echoes.filter(e => !e.resolved || S.time - e.t0 < 8);
+  }
+
+  // ------------------------------------------------------------------
+  // LINES (delayed prose, so the transcript breathes)
+  // ------------------------------------------------------------------
+  function later(sec, text, cls) {
+    S.pending.push({ at: S.time + sec, text, cls: cls || 'reply' });
+  }
+
+  function flushPending() {
+    while (S.pending.length && S.pending[0].at <= S.time) {
+      const p = S.pending.shift();
+      say(p.text, p.cls);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // VERBS
+  // ------------------------------------------------------------------
+  function setHolding(v) {
+    if (S.holding === v) return;
+    S.holding = v;
+    if (v) document.getElementById('access').textContent = 'the line is held';
+    else if (S.started) document.getElementById('access').textContent = 'the line is slack';
+  }
+
+  function start() {
+    if (S.started) return;
+    S.started = true;
+    document.getElementById('access').textContent = 'the line is in your hands';
+    const t = document.getElementById('title');
+    t.style.opacity = '1';
+    setTimeout(() => { t.style.opacity = '0'; }, 3600);
+    // the hut opens with one line, always the same
+    say('The line goes down through water the colour of a held breath. It is taking a long time to reach bottom — if there is a bottom.', 'reply');
+  }
+
+  function doSound() {
+    start();
+    // a sounding goes a step deeper than the line now rests, in uneven
+    // steps. it is measured from the RESTING depth, not the deepest mark,
+    // so every echo the water keeps shortens the line you have to work with.
+    const step = 2.6 + Math.random() * 3.2;
+    let forDepth = Math.min(MAX_FATHOM, S.fathoms + step);
+    if (forDepth > MAX_FATHOM - 1.5) forDepth = MAX_FATHOM;
+    S.soundings++;
+    S.lastSounding = S.time;
+
+    // the echo: delays scale with depth; below the ceiling nothing returns
+    if (forDepth >= MAX_FATHOM - 1.5) {
+      S.fathoms = MAX_FATHOM;
+      S.deepest = Math.max(S.deepest, MAX_FATHOM);
+      S.weight = Math.min(1, S.weight + 0.05);
+      say(pick(TOO_DEEP, 'td'), 'reply');
+      S.marks.push({ fathom: MAX_FATHOM, t: S.time, kept: false });
+      // the loss is real: the line is now permanently a little shorter
+      S.fathoms = Math.max(0, MAX_FATHOM - 4.2);
+      S.lost++;
+      strike(110.0, 0.06, 2.6);
+      return;
+    }
+
+    S.fathoms = forDepth;
+    S.deepest = Math.max(S.deepest, forDepth);
+    S.echoes.push({
+      t0: S.time, arrival: MIN_ECHO + forDepth * ECHO_SLOPE,
+      depth: forDepth, resolved: false, t: 0
+    });
+    // the bell's pitch falls as it goes deeper
+    const f = 523.25 - forDepth * 12.4;
+    strike(Math.max(146.8, f), 0.16, 2.6);
+    S.ripples.push({ t: S.time, depth: forDepth });
+    document.getElementById('access').textContent = 'the bell is down';
+  }
+
+  const VERBS = {
+    sound(args, raw) {
+      start();
+      say('> ' + raw, 'you');
+      doSound();
+      say(pick(SOUND_LINES, 'sl'), 'reply');
+    },
+    hold(args, raw) {
+      start();
+      say('> ' + raw, 'you');
+      setHolding(true);
+      say('You keep your hands where they are. The line notices.', 'reply');
+    },
+    'let go'(args, raw) {
+      start();
+      say('> ' + raw, 'you');
+      setHolding(false);
+      say('You open your hands. The line goes slack, and then a little slack, and then it is lying on the sill like a sleeping animal.', 'reply');
+    },
+    read(args, raw) {
+      start();
+      say('> ' + raw, 'you');
+      const w = (S.weight * MAX_FATHOM).toFixed(1);
+      const where = S.holding ? 'still to hand' : 'out of reach';
+      say('The line is carrying ' + w + ' of a fathom. Soundings ' + S.soundings +
+          ', kept ' + S.kept + ', lost ' + S.lost + '. The deepest it has ever been is ' +
+          S.deepest.toFixed(1) + ' fathoms; it rests at ' + S.fathoms.toFixed(1) +
+          ', and it is ' + where + '.', 'reply');
+    },
+    look(args, raw) {
+      start();
+      say('> ' + raw, 'you');
+      say(pick(LOOK, 'lk'), 'reply');
+    },
+    listen(args, raw) {
+      start();
+      say('> ' + raw, 'you');
+      say(pick(LISTEN, 'ls'), 'reply');
+      strike(130.81, 0.045, 3.0);
+    },
+    marks(args, raw) {
+      start();
+      say('> ' + raw, 'you');
+      if (!S.marks.length) { say('There are no marks yet. The wall is a wall.', 'reply'); return; }
+      const last = S.marks.slice(-10);
+      say(last.map((m, i) => (i + 1) + '. ' + m.fathom.toFixed(1) + ' f — ' + (m.kept ? 'kept' : 'lost')).join('   '), 'reply');
+    },
+    help(args, raw) {
+      say('> ' + raw, 'you');
+      say('sound  — let the bell drop. its weight joins the line.', 'reply');
+      say('hold   — keep the line in hand (or hold SPACE, or the pointer).', 'reply');
+      say('let go — slacken the line. the water keeps what it has.', 'reply');
+      say('read · look · listen · marks · clear', 'reply');
+    },
+    clear(args, raw) {
+      document.getElementById('transcript').innerHTML = '';
+      say('The transcript is wiped. The line is still there.', 'heard');
+    }
+  };
+  VERBS.send = VERBS.sound;
+  VERBS.drop = VERBS.sound;
+  VERBS.bell = VERBS.sound;
+  VERBS.keep = VERBS.hold;
+  VERBS.pull = VERBS.hold;
+  VERBS.release = VERBS['let go'];
+  VERBS.slack = VERBS['let go'];
+  VERBS.quiet = VERBS.listen;
+
+  function dispatch(raw) {
+    const text = raw.trim();
+    if (!text) return;
+    const k = text.toLowerCase().replace(/\s+/g, ' ');
+    const keys = Object.keys(VERBS).sort((a, b) => b.length - a.length);
+    let found = null;
+    for (const key of keys) {
+      if (k === key || k.startsWith(key + ' ')) { found = key; break; }
+    }
+    if (!found) {
+      say('> ' + text, 'you');
+      say('The hut has no word for that. Try: sound, hold, let go, read, look, listen, marks, help.', 'heard');
+      return;
+    }
+    VERBS[found](k === found ? [] : k.slice(found.length + 1).split(' '), text);
+  }
+
+  // ------------------------------------------------------------------
+  // INPUT
+  // ------------------------------------------------------------------
+  const input = document.getElementById('cmd');
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const v = input.value;
+      input.value = '';
+      dispatch(v);
+    }
+  });
+
+  // Space is the line's hand wherever the page has focus. In the field a
+  // space would be a character, so the field is only ever typed in — hold
+  // SPACE with the field blurred (click the paper), or hold the pointer.
+  window.addEventListener('keydown', (e) => {
+    if (e.target === input) return;
+    if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) setHolding(true); }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.target === input) return;
+    if (e.code === 'Space') setHolding(false);
+  });
+
+  // The whole page is the hand. A press anywhere that is not the input
+  // closes it; the pointer's release is what opens it again. Space does
+  // the same thing when the field is not focused, so the piece can be
+  // played without typing at all (a hand on the mouse, a hand on the key,
+  // and the field left alone — the command line is for reading, not for
+  // playing).
+  window.addEventListener('pointerdown', (e) => {
+    if (e.target === input) return;
+    setHolding(true);
+  });
+  window.addEventListener('pointerup', () => setHolding(false));
+  window.addEventListener('pointercancel', () => setHolding(false));
+
+  document.body.addEventListener('click', (e) => {
+    if (e.target !== input) input.focus({ preventScroll: true });
+  });
+
+  // The hand is only ever closed while it is literally down. Window blur
+  // (a tab switch, clicking elsewhere) is not a hand closing — the keyup
+  // or pointerup that ends a hold is the only thing that lets go.
+
+  // ------------------------------------------------------------------
+  // LOOP
+  // ------------------------------------------------------------------
+  let last = performance.now();
+
+  function loop(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    S.time += dt;
+
+    // The weight: paid out when held, drawn back when let go.
+    if (S.holding) S.weight = Math.min(1, S.weight + dt * 0.24);
+    else S.weight = Math.max(0, S.weight - dt * 0.30);
+
+    // The water breathes on its own clock.
+    const wob = Math.sin(S.time * 0.7) * 0.5 + Math.sin(S.time * 1.31 + 1.7) * 0.3 +
+                Math.sin(S.time * 2.9 + 0.4) * 0.2;
+    const signal = S.weight * (0.55 + 0.30 * wob) + (S.holding ? 0.16 : 0.0);
+
+    pushTape(signal);
+
+    processEchoes();
+    flushPending();
+
+    // fade ripples
+    S.ripples = S.ripples.filter(r => S.time - r.t < 6);
+
+    // HUD
+    document.getElementById('fathoms').innerHTML =
+      (S.fathoms > 0 ? S.fathoms.toFixed(1) : '&mdash;') + '<small>fathoms</small>';
+    document.getElementById('s-line').textContent = (S.weight * MAX_FATHOM).toFixed(1);
+    document.getElementById('s-count').textContent = S.soundings;
+    document.getElementById('s-kept').textContent = S.kept;
+    document.getElementById('s-lost').textContent = S.lost;
+    document.getElementById('time-read').textContent = fmtTime(S.time);
+    document.getElementById('temp-read').textContent =
+      'surface ' + (17.8 + Math.sin(S.time * 0.11) * 0.5).toFixed(1) + '°';
+
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function fmtTime(t) {
+    const m = Math.floor(t / 60), s = Math.floor(t % 60);
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  // ------------------------------------------------------------------
+  // OPEN
+  // ------------------------------------------------------------------
+  resize();
+  requestAnimationFrame(loop);
+  input.focus({ preventScroll: true });
+  say('The hut is quiet. Try: look · sound · hold · let go', 'heard');
+
+  // idle: the hut speaks when nothing else is happening
+  setInterval(() => {
+    if (!S.started) return;
+    if (S.time - S.lastSounding > 16 && S.time - S.lastSpeak > 9) {
+      S.lastSpeak = S.time;
+      say(pick(QUIET, 'q'), 'reply');
+    }
+  }, 3000);
+
+})();
+</script>
+</body>
+</html>
