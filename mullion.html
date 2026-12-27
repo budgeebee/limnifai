@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Mullion — a leaded light, and the hour it undoes itself</title>
+<style>
+  :root{
+    --void:#020309;
+    --deep:#060a18;
+    --indigo:#0b1233;
+    --violet:#1b1040;
+    --plum:#2a1550;
+    --dim:#4a3a7a;
+    --iris:#7a5cc0;
+    --pale:#b9a8e8;
+    --ash:#e4dcf7;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--void);
+    color:var(--ash);
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;
+    overflow:hidden;
+    touch-action:none;
+    -webkit-font-smoothing:antialiased;
+  }
+  #glass{position:fixed;inset:0;display:block;z-index:1}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:5;
+       box-shadow:inset 0 0 240px 70px rgba(2,3,9,.95);}
+  #grain{position:fixed;inset:0;pointer-events:none;z-index:6;opacity:.20;
+    mix-blend-mode:screen;background-image:radial-gradient(rgba(185,168,232,.35) .6px, transparent .7px);
+    background-size:3px 3px;}
+  #grain.b{opacity:.09;background-size:5px 5px;background-position:1px 2px;}
+
+  #chrome{position:fixed;inset:0;z-index:8;pointer-events:none}
+  #chrome > *{position:absolute;pointer-events:none}
+
+  #plate{left:28px;top:24px;font-size:9px;letter-spacing:.26em;
+    text-transform:uppercase;color:var(--dim);line-height:1.9;}
+  #plate b{color:var(--pale);font-weight:400;letter-spacing:.34em}
+
+  #readout{right:28px;top:24px;text-align:right;font-size:9px;
+    letter-spacing:.20em;text-transform:uppercase;color:var(--dim);
+    line-height:2.0;white-space:nowrap;}
+  #readout .v{color:var(--ash)}
+  #readout .v.hot{color:var(--iris)}
+  #readout .v.bad{color:#9c4a55}
+
+  #titleblock{left:28px;bottom:26px;max-width:40ch}
+  #titleblock h1{font-family:"Iowan Old Style","Palatino Linotype",Palatino,serif;
+    font-weight:400;font-size:clamp(22px,3.1vw,34px);letter-spacing:.30em;
+    color:var(--ash);margin-bottom:10px;}
+  #titleblock p{font-size:11.5px;line-height:1.78;color:var(--dim);max-width:38ch;
+    font-family:"Iowan Old Style",Palatino,serif;}
+  #titleblock p em{font-style:italic;color:var(--pale)}
+
+  #stateblock{right:28px;bottom:26px;text-align:right;font-size:9px;
+    letter-spacing:.18em;text-transform:uppercase;color:var(--dim);
+    line-height:2.1;white-space:nowrap;}
+  #stateblock .lit{color:var(--ash)}
+  #stateblock .lit.on{color:var(--iris)}
+
+  #gaugewrap{left:50%;bottom:26px;transform:translateX(-50%);width:min(320px,40vw)}
+  #gauge{display:block;width:100%;height:48px}
+  #gaugecap{text-align:center;font-size:8.5px;letter-spacing:.22em;
+    text-transform:uppercase;color:var(--dim);margin-top:2px}
+
+  #tip{position:fixed;z-index:9;pointer-events:none;padding:7px 10px;
+    border:1px solid rgba(122,92,192,.30);background:rgba(6,10,24,.88);
+    font-size:9px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--pale);line-height:1.7;opacity:0;transition:opacity .28s ease;
+    white-space:nowrap;}
+  #tip .num{color:var(--ash);letter-spacing:.10em}
+  #tip .note{display:block;color:var(--dim);font-size:8.5px;letter-spacing:.12em}
+
+  @media (max-width:760px){
+    #plate{left:14px;top:12px}
+    #readout{right:14px;top:12px;font-size:8px}
+    #titleblock{left:14px;bottom:14px;max-width:32ch}
+    #titleblock h1{font-size:19px;letter-spacing:.22em}
+    #titleblock p{font-size:10px}
+    #stateblock{right:14px;bottom:14px;font-size:8px}
+    #gaugewrap{width:200px;bottom:104px}
+  }
+</style>
+</head>
+<body>
+<canvas id="glass"></canvas>
+<div id="vig"></div>
+<div id="grain"></div>
+<div id="grain" class="b"></div>
+
+<div id="chrome">
+  <div id="plate">
+    <b>MULLION</b><br>
+    <span>leaded light no. 7 &mdash; west</span>
+  </div>
+
+  <div id="readout">
+    <div><span>dawn in</span> <span class="v" id="r-dawn">&mdash;</span></div>
+    <div><span>seams</span> <span class="v" id="r-seams">&mdash;</span></div>
+    <div><span>heat</span> <span class="v hot" id="r-heat">0</span></div>
+  </div>
+
+  <div id="titleblock">
+    <h1>MULLION</h1>
+    <p id="line">A leaded light, one pane wide, and a hand that has to keep it. <em>Hold the lead and the glass gives; let go and the seams go back.</em></p>
+  </div>
+
+  <div id="stateblock">
+    <div>panes <span class="lit" id="s-panes">0</span></div>
+    <div>closed <span class="lit on" id="s-sealed">0</span></div>
+    <div>given up <span id="s-lost">0</span></div>
+  </div>
+
+  <div id="gaugewrap">
+    <canvas id="gauge"></canvas>
+    <div id="gaugecap">the hour, unheld</div>
+  </div>
+</div>
+
+<div id="tip"></div>
+
+<script>
+"use strict";
+/* ============================================================
+   MULLION
+   A leaded light — a stained-glass quatrefoil whose lead seams
+   are the threshold. Traced panes fill with light under the
+   hand; release and light drains back out. You have until dawn.
+   ============================================================ */
+
+const cv   = document.getElementById('glass');
+const ctx  = cv.getContext('2d');
+const gw   = document.getElementById('gauge');
+const gctx = gw.getContext('2d');
+
+/* dark-cosmic at its glass end, one glow, one alarm */
+const PAL = {
+  void:   [2,3,9],
+  deep:   [6,10,24],
+  indigo: [11,18,51],
+  violet: [27,16,64],
+  plum:   [42,21,80],
+  dim:    [74,58,122],
+  iris:   [122,92,192],
+  pale:   [185,168,232],
+  ash:    [228,220,247],
+  alarm:  [150,62,86]
+};
+const rgb  = c => 'rgb(' + (c[0]|0) + ',' + (c[1]|0) + ',' + (c[2]|0) + ')';
+const rgba = (c,a) => 'rgba(' + (c[0]|0) + ',' + (c[1]|0) + ',' + (c[2]|0) + ',' + a + ')';
+const mix  = (a,b,t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
+
+/* ---------- view ---------- */
+let W=0, H=0, DPR=1, CX=0, CY=0, R=0;
+function resize(){
+  DPR = Math.min(window.devicePixelRatio||1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = W*DPR; cv.height = H*DPR;
+  cv.style.width = W+'px'; cv.style.height = H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  CX = W*0.60; CY = H*0.50;
+  R  = Math.min(W*0.28, H*0.40);
+  gw.width = gw.clientWidth*DPR; gw.height = 48*DPR;
+  gctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize', resize);
+
+/* ============================================================
+   THE LATTICE
+   A 5x5 grid of square panes with the middle 3x3 turned 45° and
+   four quarter-disc lights at the corners. 21 panes. Every seam
+   is a bar shared by exactly two panes.
+   ============================================================ */
+
+const G = 5;                  // grid
+const CELL = 2/G;             // cell size in unit space (-1..1)
+
+const panes = [];             // {poly, cx, cy, area, w, seam}
+const bars  = [];             // {x1,y1,x2,y2, panes:[i,j], closed}
+
+function keyOf(x,y){ return Math.round(x*1e4)+','+Math.round(y*1e4); }
+function centroid(poly){
+  let x=0,y=0; for(const p of poly){ x+=p[0]; y+=p[1]; }
+  return [x/poly.length, y/poly.length];
+}
+function polyArea(poly){
+  let a=0;
+  for(let i=0;i<poly.length;i++){
+    const q=poly[i], r=poly[(i+1)%poly.length];
+    a += q[0]*r[1] - r[0]*q[1];
+  }
+  return Math.abs(a)/2;
+}
+
+/* corners first: four quadrant discs. Each is the disc sector
+   between the two adjacent "corner" points on the circle, closed by
+   a straight chord through the centre — the classic bullseye corner. */
+function cornerPanes(){
+  const out = [];
+  const dirs = [[-1,-1],[1,-1],[1,1],[-1,1]];
+  const RAD = 0.70;
+  for(const [sx,sy] of dirs){
+    const mid = Math.atan2(sy,sx);
+    const a0 = mid - Math.PI/4, a1 = mid + Math.PI/4;
+    const poly = [];
+    poly.push([Math.cos(a0)*RAD, Math.sin(a0)*RAD]);
+    for(let i=1;i<=10;i++){
+      const a = a0 + (i/10)*(a1-a0);
+      poly.push([Math.cos(a)*RAD, Math.sin(a)*RAD]);
+    }
+    // close along the chord back to the first point (already the arc)
+    out.push(poly);
+  }
+  return out;
+}
+
+function buildLattice(){
+  panes.length = 0; bars.length = 0;
+
+  /* --- the frame is a disc. Inside it, a 5x5 grid of square panes
+         whose middle 3x3 is cut away for a diamond. The four corners
+         of the grid that stick outside the disc are trimmed to the
+         arc, so the whole thing reads as a round light. ------------ */
+  const cells = [];
+  const mid = CELL*1.5;                 // half-width of the middle block
+
+  for(let r=0;r<G;r++){
+    for(let c=0;c<G;c++){
+      if(r>=1 && r<=3 && c>=1 && c<=3) continue;
+      const x = -1 + c*CELL, y = -1 + r*CELL;
+      cells.push([[x,y],[x+CELL,y],[x+CELL,y+CELL],[x,y+CELL]]);
+    }
+  }
+
+  /* diamond */
+  cells.push([[0,-mid],[mid,0],[0,mid],[-mid,0]]);
+
+  /* four slivers: inner corner + two nearest diamond vertices */
+  const V = [[mid,0],[0,mid],[-mid,0],[0,-mid]];
+  const C = [[mid,mid],[-mid,mid],[-mid,-mid],[mid,-mid]];
+  for(let i=0;i<4;i++){
+    cells.push([C[i], V[i], V[(i+3)%4]]);
+  }
+
+  /* four corner quarter-discs */
+  cells.push(...cornerPanes());
+
+  /* panes */
+  cells.forEach((poly, idx) => {
+    const [cx,cy] = centroid(poly);
+    panes.push({poly:poly, cx:cx, cy:cy, area:polyArea(poly), w:0, idx:idx});
+  });
+
+  /* seams: every edge shared by exactly two panes */
+  const map = new Map();
+  const addEdge = (a,b,pi) => {
+    const ka = keyOf(a[0],a[1]), kb = keyOf(b[0],b[1]);
+    const k = ka < kb ? ka+'|'+kb : kb+'|'+ka;
+    if(!map.has(k)) map.set(k, {x1:a[0], y1:a[1], x2:b[0], y2:b[1], panes:[]});
+    const e = map.get(k);
+    if(!e.panes.includes(pi)) e.panes.push(pi);
+  };
+  cells.forEach((poly,pi) => {
+    for(let e=0;e<poly.length;e++){
+      addEdge(poly[e], poly[(e+1)%poly.length], pi);
+    }
+  });
+  for(const e of map.values()){
+    if(e.panes.length === 2){
+      bars.push({x1:e.x1, y1:e.y1, x2:e.x2, y2:e.y2,
+                 panes:e.panes, closed:false,
+                 len:Math.hypot(e.x2-e.x1, e.y2-e.y1)});
+    }
+  }
+}
+
+buildLattice();
+resize();
+
+/* ============================================================
+   STATE
+   ============================================================ */
+
+const S = {
+  t: 0,
+  held: false,
+  hold: 0,
+  heat: 0,
+  px: 0, py: 0,
+  hasPointer: false,
+  dawnIn: 76,
+  dawnStart: 76,
+  phase: 'holding',
+  sealed: 0,
+  sealedPeak: 0,
+  givenUp: 0,
+  flash: 0,
+  lastSeam: null,
+  trace: [],         // the hand's path since the last release
+  lineIdx: 0,
+  lastSpoke: -99
+};
+
+/* --- the room's lines: spoken only when a seam finishes closing --- */
+const LINES = [
+  "The lead is warm where the thumb rests. Warm is all the seam asks.",
+  "Every seam is a line between two rooms that both believe they are the room.",
+  "The glass does not melt. It only learns to lean, and the lean is what closes.",
+  "You are not lighting it. You are keeping the dark from going out.",
+  "Dawn arrives from the west, which is impossible, and so it arrives.",
+  "A window is an argument about where the inside ends.",
+  "The lead remembers being poured. Hold it and it forgets for a while.",
+  "Count the panes. It is the only arithmetic the hour understands.",
+  "One seam gives and the whole light leans toward the west.",
+  "The hand is not a lock. The hand is a stay, and stays are temporary."
+];
+
+/* ============================================================
+   POINTER
+   ============================================================ */
+
+const tip = document.getElementById('tip');
+
+function toUnit(cx, cy){
+  return { x: (cx - CX)/R, y: (cy - CY)/R };
+}
+
+function onPointerMove(e){
+  const p = e.touches ? e.touches[0] : e;
+  S.px = p.clientX; S.py = p.clientY;
+  S.hasPointer = true;
+  const u = toUnit(p.clientX, p.clientY);
+
+  if(S.held && S.trace.length < 4000){
+    S.trace.push([u.x, u.y]);
+    if(S.trace.length % 14 === 0) S.trace.shift();
+  }
+
+  let hitPane = null, best = null, bd = 1e9;
+  for(const p of panes){
+    const [cx,cy] = [p.cx, p.cy];
+    const d = Math.hypot(cx-u.x, cy-u.y);
+    if(d < bd){ bd = d; best = p; }
+    if(pointInPoly(u.x, u.y, p.poly)) hitPane = p;
+  }
+  const target = hitPane || best;
+  if(target){
+    const st = target.w > 0.88 ? 'held' : target.w > 0.30 ? 'leaning' : 'cold';
+    tip.innerHTML = '<span class="num">pane ' +
+      String(target.idx+1).padStart(2,'0') + '</span> &middot; ' + st +
+      '<span class="note">light ' + Math.round(target.w*100) + '%</span>';
+    tip.style.opacity = '1';
+    tip.style.left = Math.min(p.clientX + 16, W - 170) + 'px';
+    tip.style.top  = Math.min(p.clientY + 14, H - 70) + 'px';
+  }
+}
+
+function onPointerDown(e){
+  e.preventDefault();
+  const p = e.touches ? e.touches[0] : e;
+  S.px = p.clientX; S.py = p.clientY;
+  S.hasPointer = true;
+  S.held = true;
+  S.trace.length = 0;
+}
+
+function onPointerUp(){
+  S.held = false;
+}
+
+window.addEventListener('mousemove', onPointerMove);
+window.addEventListener('mousedown', onPointerDown);
+window.addEventListener('mouseup', onPointerUp);
+window.addEventListener('touchstart', (e)=>{ onPointerDown(e); onPointerMove(e); }, {passive:false});
+window.addEventListener('touchmove', (e)=>{ onPointerMove(e); }, {passive:true});
+window.addEventListener('touchend', onPointerUp);
+window.addEventListener('touchcancel', onPointerUp);
+
+window.addEventListener('keydown', (e)=>{
+  if(e.code === 'Space'){ e.preventDefault(); if(!S.held){ S.trace.length=0; } S.held = true; }
+  if(e.key === 'r' || e.key === 'R'){ reset(); }
+});
+window.addEventListener('keyup', (e)=>{
+  if(e.code === 'Space'){ e.preventDefault(); S.held = false; }
+});
+
+/* ============================================================
+   THE RULE
+   A pane lights while the hand is near it and the hand is down.
+   It drains when the hand lifts, or when the hand moves away.
+   Light is *traced*: the pane remembers the hand's path, and the
+   path is what draws the light.
+   ============================================================ */
+
+const LAMP_R = 0.62;
+function pointInPoly(px, py, poly){
+  let inside = false;
+  for(let i=0, j=poly.length-1; i<poly.length; j=i++){
+    const xi = poly[i][0], yi = poly[i][1];
+    const xj = poly[j][0], yj = poly[j][1];
+    const hit = ((yi > py) !== (yj > py)) &&
+                (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
+    if(hit) inside = !inside;
+  }
+  return inside;
+}
+
+function nearPoly(px, py, poly){
+  // distance from a point to the polygon's edge, in unit space
+  let d = 1e9;
+  for(let i=0, j=poly.length-1; i<poly.length; j=i++){
+    const ax = poly[j][0], ay = poly[j][1];
+    const bx = poly[i][0], by = poly[i][1];
+    const vx = bx-ax, vy = by-ay;
+    const t = Math.max(0, Math.min(1, ((px-ax)*vx + (py-ay)*vy) / (vx*vx + vy*vy)));
+    const qx = ax + t*vx, qy = ay + t*vy;
+    const dd = Math.hypot(px-qx, py-qy);
+    if(dd < d) d = dd;
+  }
+  return d;
+}
+
+function updateHeat(dt){
+  S.hold += ((S.held ? 1 : 0) - S.hold) * Math.min(1, dt*3.2);
+  S.heat = S.hold;
+
+  const u = S.hasPointer ? toUnit(S.px, S.py) : {x:9, y:9};
+
+  for(const p of panes){
+    /* is the hand *on* this pane? containment or within 1.2% of its edge */
+    let on = 0;
+    if(S.held && S.hasPointer){
+      if(pointInPoly(u.x, u.y, p.poly)) on = 1;
+      else if(nearPoly(u.x, u.y, p.poly) < 0.018) on = 0.85;
+    }
+    if(S.held){
+      /* the hand only ever adds light. moving off a pane does NOT
+         drain it — you have to let go for the glass to go cold. */
+      if(on > 0) p.w += (1 - p.w) * Math.min(1, dt*6.0*on);
+    } else {
+      p.w -= p.w * Math.min(1, dt*0.55);
+    }
+    if(p.w < 0) p.w = 0;
+    if(p.w > 1) p.w = 1;
+  }
+  S.sealed = panes.reduce((n,p)=> n + (p.w > 0.88 ? 1 : 0), 0);
+  if(S.sealed > S.sealedPeak) S.sealedPeak = S.sealed;
+}
+
+/* ============================================================
+   DRAWING
+   ============================================================ */
+
+function drawRoom(now){
+  /* the wall behind the glass: a slow breathing wash of night */
+  const g0 = ctx.createRadialGradient(CX, CY, R*0.05, CX, CY, Math.max(W,H)*0.85);
+  g0.addColorStop(0, rgb(PAL.indigo));
+  g0.addColorStop(0.42, rgb(PAL.deep));
+  g0.addColorStop(1, rgb(PAL.void));
+  ctx.fillStyle = g0;
+  ctx.fillRect(0,0,W,H);
+
+  /* four drifting bands — the room's own weather */
+  const tt = S.t*0.09;
+  for(let b=0;b<4;b++){
+    const y = CY + Math.sin(tt*0.6 + b*1.9)*R*0.95;
+    const g = ctx.createLinearGradient(0, y-R*0.55, 0, y+R*0.55);
+    const c = b%2 ? PAL.violet : PAL.plum;
+    g.addColorStop(0, rgba(c,0));
+    g.addColorStop(0.5, rgba(c, 0.13 + 0.05*Math.sin(tt + b)));
+    g.addColorStop(1, rgba(c,0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y-R*0.55, W, R*1.1);
+  }
+
+  /* the wall's faint stone joints */
+  ctx.globalAlpha = 0.09;
+  ctx.strokeStyle = rgba(PAL.dim,1);
+  ctx.lineWidth = 1;
+  const step = R*0.22;
+  for(let x = CX - R*1.8; x <= CX + R*1.8; x += step){
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for(let y = CY - R*1.8; y <= CY + R*1.8; y += step){
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawPanes(){
+  ctx.save();
+  ctx.translate(CX, CY);
+  ctx.scale(R, R);
+
+  /* --- the field the panes sit in: a dark disc ------------- */
+  ctx.beginPath();
+  ctx.arc(0,0,1.0,0,Math.PI*2);
+  ctx.fillStyle = rgba(PAL.void, 0.72);
+  ctx.fill();
+
+  /* --- pane bodies ---------------------------------------- */
+  for(let i=0;i<panes.length;i++){
+    const p = panes[i];
+    const h = p.w;
+
+    ctx.beginPath();
+    for(let k=0;k<p.poly.length;k++){
+      const q = p.poly[k];
+      if(k===0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
+    }
+    ctx.closePath();
+
+    /* the glass: dark indigo, warming toward iris then pale as it lights */
+    const body = mix(PAL.indigo, PAL.iris, 0.25 + 0.45*h);
+    ctx.fillStyle = rgb(mix(body, PAL.pale, 0.22*h));
+    ctx.fill();
+
+    /* the pane's own light, from its centroid */
+    if(h > 0.01){
+      const gl = ctx.createRadialGradient(p.cx, p.cy, 0.005, p.cx, p.cy, 0.40);
+      gl.addColorStop(0, rgba(mix(PAL.violet, PAL.ash, h), 0.10 + 0.62*h));
+      gl.addColorStop(1, rgba(PAL.violet, 0));
+      ctx.fillStyle = gl;
+      ctx.fill();
+    }
+
+    /* a hairline on the pane boundary as it takes the light */
+    if(h > 0.02){
+      ctx.strokeStyle = rgba(mix(PAL.iris, PAL.ash, h), 0.08 + 0.50*h);
+      ctx.lineWidth = 0.004 + 0.009*h;
+      ctx.stroke();
+    }
+  }
+
+  /* --- the lead: bars shared by two panes ------------------ */
+  for(const b of bars){
+    const wa = panes[b.panes[0]].w, wb = panes[b.panes[1]].w;
+    const h  = Math.min(wa, wb);        // a seam only glows if BOTH sides do
+    const any = Math.max(wa, wb);
+
+    ctx.beginPath();
+    ctx.moveTo(b.x1, b.y1); ctx.lineTo(b.x2, b.y2);
+    ctx.strokeStyle = rgba(PAL.dim, 0.50);
+    ctx.lineWidth = 0.007;
+    ctx.stroke();
+
+    if(any > 0.02){
+      ctx.beginPath();
+      ctx.moveTo(b.x1, b.y1); ctx.lineTo(b.x2, b.y2);
+      ctx.strokeStyle = rgba(mix(PAL.iris, PAL.ash, h*0.8), 0.10 + 0.70*any);
+      ctx.lineWidth = 0.006 + 0.011*h;
+      ctx.stroke();
+    }
+  }
+
+  /* --- the trace: the hand's path, drawn as light ---------- */
+  if(S.trace.length > 2){
+    const fade = S.held ? 0.55 : Math.max(0, 0.55 - (S.tSinceRelease||0)*0.5);
+    if(fade > 0){
+      ctx.beginPath();
+      for(let i=0;i<S.trace.length;i++){
+        const q = S.trace[i];
+        if(i===0) ctx.moveTo(q[0],q[1]); else ctx.lineTo(q[0],q[1]);
+      }
+      ctx.strokeStyle = rgba(PAL.ash, 0.30*fade);
+      ctx.lineWidth = 0.012;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.shadowColor = rgba(PAL.pale, 0.9*fade);
+      ctx.shadowBlur = 18;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+  }
+
+  /* --- the seam flash: the bar that just closed ------------ */
+  if(S.lastSeam && S.flash > 0){
+    const f = S.flash;
+    ctx.beginPath();
+    ctx.moveTo(S.lastSeam.x1, S.lastSeam.y1);
+    ctx.lineTo(S.lastSeam.x2, S.lastSeam.y2);
+    ctx.strokeStyle = rgba(PAL.ash, f*0.95);
+    ctx.lineWidth = 0.010 + 0.018*f;
+    ctx.shadowColor = rgba(PAL.pale, f);
+    ctx.shadowBlur = 26*f;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+
+  /* --- the frame ------------------------------------------- */
+  ctx.beginPath();
+  ctx.arc(0,0,1.16,0,Math.PI*2);
+  ctx.strokeStyle = rgba(PAL.void, 0.96);
+  ctx.lineWidth = 0.060;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0,0,1.09,0,Math.PI*2);
+  ctx.strokeStyle = rgba(PAL.dim, 0.32);
+  ctx.lineWidth = 0.011;
+  ctx.stroke();
+
+  /* --- the hand -------------------------------------------- */
+  if(S.hasPointer){
+    const u = toUnit(S.px, S.py);
+    const on = 0.25 + 0.75*S.hold;
+    const lg = ctx.createRadialGradient(u.x,u.y,0, u.x,u.y, LAMP_R*0.85);
+    lg.addColorStop(0, rgba(PAL.pale, 0.20*on));
+    lg.addColorStop(1, rgba(PAL.pale, 0));
+    ctx.beginPath();
+    ctx.arc(u.x,u.y, LAMP_R*0.85, 0, Math.PI*2);
+    ctx.fillStyle = lg;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(u.x,u.y, LAMP_R*0.50, 0, Math.PI*2);
+    ctx.strokeStyle = rgba(PAL.pale, 0.13*on);
+    ctx.lineWidth = 0.004;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawDawn(){
+  /* the hour is running out: a low strip of light from the bottom */
+  const p = 1 - Math.max(0, Math.min(1, S.dawnIn / S.dawnStart));
+  if(p < 0.70) return;
+  const k = (p - 0.70) / 0.30;
+  const y = H - H*0.34*k;
+  const g = ctx.createLinearGradient(0, y, 0, H);
+  g.addColorStop(0, 'rgba(220,190,245,0)');
+  g.addColorStop(1, 'rgba(220,190,245,' + (0.20*k).toFixed(3) + ')');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, y, W, H-y);
+}
+
+function drawGauge(){
+  const w = gw.clientWidth, h = 48;
+  gctx.clearRect(0,0,w,h);
+  const frac = Math.max(0, Math.min(1, S.dawnIn / S.dawnStart));
+  const y = 22;
+
+  gctx.strokeStyle = rgba(PAL.dim, 0.28);
+  gctx.lineWidth = 1;
+  gctx.beginPath(); gctx.moveTo(0,y); gctx.lineTo(w,y); gctx.stroke();
+
+  gctx.strokeStyle = rgba(PAL.dim, 0.42);
+  for(let i=0;i<=10;i++){
+    const x = w*(i/10);
+    gctx.beginPath(); gctx.moveTo(x, y-3); gctx.lineTo(x, y+3); gctx.stroke();
+  }
+
+  if(frac > 0){
+    const x = w*frac;
+    const g = gctx.createLinearGradient(x, 0, w, 0);
+    g.addColorStop(0, rgba(PAL.iris, 0.60));
+    g.addColorStop(1, rgba(PAL.iris, 0.04));
+    gctx.strokeStyle = g;
+    gctx.lineWidth = 2;
+    gctx.beginPath(); gctx.moveTo(x,y); gctx.lineTo(w,y); gctx.stroke();
+  }
+
+  gctx.beginPath();
+  gctx.arc(w*frac, y, 3.2, 0, Math.PI*2);
+  gctx.fillStyle = S.phase === 'dawn' ? rgb(PAL.alarm) : rgb(PAL.pale);
+  gctx.fill();
+
+  gctx.font = '8px ui-monospace, Menlo, monospace';
+  gctx.fillStyle = rgba(PAL.dim, 1);
+  gctx.textAlign = 'left';  gctx.fillText('now', 0, h-4);
+  gctx.textAlign = 'right'; gctx.fillText('dawn', w, h-4);
+}
+
+/* ============================================================
+   THE CLOCK
+   ============================================================ */
+
+const rDawn = document.getElementById('r-dawn');
+const rSeams = document.getElementById('r-seams');
+const rHeat = document.getElementById('r-heat');
+const sPanes = document.getElementById('s-panes');
+const sSealed = document.getElementById('s-sealed');
+const sLost = document.getElementById('s-lost');
+const lineEl = document.getElementById('line');
+
+function fmtClock(sec){
+  sec = Math.max(0, sec);
+  return Math.floor(sec/60) + ':' + String(Math.floor(sec%60)).padStart(2,'0');
+}
+
+let lastT = performance.now();
+let lastSeamState = new Map();
+
+function tick(now){
+  const dt = Math.min(0.05, (now - lastT)/1000);
+  lastT = now;
+
+  if(S.phase === 'holding'){
+    S.t += dt;
+    S.tSinceRelease = (S.tSinceRelease||0) + dt;
+    updateHeat(dt);
+    S.dawnIn -= dt;
+
+    /* seam bookkeeping: a seam closes when both its panes are held */
+    for(const b of bars){
+      const both = panes[b.panes[0]].w > 0.88 && panes[b.panes[1]].w > 0.88;
+      if(both && !b.closed){
+        b.closed = true;
+        S.lastSeam = b; S.flash = 1.0;
+        if(S.t - (S.lastSpoke||-99) > 2.8){
+          S.lastSpoke = S.t;
+          lineEl.textContent = LINES[(S.lineIdx++) % LINES.length];
+        }
+      } else if(!both && b.closed){
+        b.closed = false;
+        if(S.phase === 'holding') S.givenUp++;
+      }
+    }
+
+    if(S.flash > 0) S.flash = Math.max(0, S.flash - dt*1.7);
+
+    if(S.dawnIn <= 0){
+      S.dawnIn = 0;
+      S.phase = 'dawn';
+      lineEl.innerHTML =
+        'Dawn arrives from the west, which is impossible, and so it arrives. ' +
+        '<em>The light is open. Every seam it held is now a line you can read.</em>';
+    }
+  } else {
+    /* dawn: the glass cools; the hand no longer counts */
+    S.t += dt*0.35;
+    for(const p of panes) p.w = Math.max(0, p.w - dt*0.20);
+    if(S.flash > 0) S.flash = Math.max(0, S.flash - dt*0.9);
+  }
+
+  drawRoom(now);
+  drawDawn();
+  drawPanes();
+  drawGauge();
+
+  rDawn.textContent = S.phase === 'dawn' ? 'now' : fmtClock(S.dawnIn);
+  rDawn.className = 'v' + (S.phase === 'holding' && S.dawnIn < 12 ? ' bad' : '');
+  rSeams.textContent = bars.filter(b=>b.closed).length + '/' + bars.length;
+  rHeat.textContent = Math.round(S.heat*100);
+  sPanes.textContent = panes.length;
+  sSealed.textContent = S.sealed;
+  sLost.textContent = S.givenUp;
+  document.getElementById('gaugecap').textContent =
+    S.phase === 'dawn' ? 'the hour spent' : 'the hour, unheld';
+
+  requestAnimationFrame(tick);
+}
+
+/* ============================================================
+   RESET
+   ============================================================ */
+
+function reset(){
+  S.t = 0; S.dawnIn = S.dawnStart; S.phase = 'holding';
+  S.heat = 0; S.hold = 0; S.sealed = 0; S.sealedPeak = 0;
+  S.givenUp = 0; S.flash = 0; S.lastSeam = null; S.trace.length = 0;
+  for(const p of panes) p.w = 0;
+  for(const b of bars) b.closed = false;
+  lastSeamState.clear();
+  S.lineIdx = 0; S.lastSpoke = -99;
+  lineEl.innerHTML =
+    'A leaded light, one pane wide, and a hand that has to keep it. ' +
+    '<em>Hold the lead and the glass gives; let go and the seams go back.</em>';
+}
+
+/* ============================================================
+   GO
+   ============================================================ */
+
+S.tSinceRelease = 0;
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
