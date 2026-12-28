@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Staddle — the span between two marks, and the one that is already there</title>
+<style>
+  :root{
+    --void:#0a0907;
+    --deep:#12100c;
+    --umber:#221c15;
+    --sienna:#4b3626;
+    --ochre:#8b6a44;
+    --sand:#b89b70;
+    --bone:#e9dfca;
+    --ember:#e56a3a;
+    --gold:#e8b45a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--void);
+    color:var(--bone);
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;
+    overflow:hidden;
+    touch-action:none;
+    -webkit-font-smoothing:antialiased;
+  }
+  #stage{position:fixed;inset:0;display:block;z-index:1}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:5;
+    box-shadow:inset 0 0 260px 80px rgba(10,9,7,.92);}
+  #grain{position:fixed;inset:0;pointer-events:none;z-index:6;opacity:.22;
+    mix-blend-mode:overlay;
+    background-image:radial-gradient(rgba(233,223,202,.30) .6px, transparent .7px);
+    background-size:3px 3px;}
+  #grain.b{opacity:.10;background-size:5px 5px;background-position:1px 2px;}
+
+  #chrome{position:fixed;inset:0;z-index:8;pointer-events:none}
+  #chrome > *{position:absolute}
+
+  #plate{left:30px;top:26px;font-size:9px;letter-spacing:.3em;text-transform:uppercase;
+    color:#8b6a44;}
+  #plate b{display:block;font-family:ui-serif,Georgia,serif;font-size:19px;letter-spacing:.12em;
+    font-weight:400;color:var(--bone);margin-top:9px;text-transform:none;}
+
+  #leave{left:30px;bottom:26px;font-size:9px;letter-spacing:.2em;line-height:2.1;
+    text-transform:uppercase;color:#6a5440;}
+  #leave i{color:#e8b45a;font-style:normal;}
+
+  #read{right:30px;top:26px;text-align:right;font-size:9px;letter-spacing:.2em;
+    line-height:1.7;text-transform:uppercase;color:#6a5440;}
+  #read .n{display:block;font-family:ui-serif,Georgia,serif;font-size:30px;
+    letter-spacing:.04em;color:var(--bone);text-transform:none;line-height:1.15;}
+  #read .s{color:#b89b70}
+
+  #prose{left:50%;transform:translateX(-50%);bottom:76px;width:min(620px,78vw);
+    text-align:center;font-family:ui-serif,Georgia,serif;font-style:italic;
+    font-size:14px;line-height:1.95;color:#c6b190;opacity:0;
+    transition:opacity 1.1s ease;}
+  #prose.on{opacity:.95;}
+
+  #gauge{left:50%;transform:translateX(-50%);bottom:30px;width:min(420px,60vw);
+    height:1px;background:rgba(139,106,68,.35);}
+  #gauge i{display:block;height:100%;width:0;background:var(--ember);
+    transition:width .18s linear,background .4s ease;}
+
+  #hint{left:50%;transform:translateX(-50%);top:26px;font-size:9px;letter-spacing:.26em;
+    text-transform:uppercase;color:#5c4a37;white-space:nowrap;}
+
+  @media (max-width:640px){
+    #read .n{font-size:22px}
+    #plate b{font-size:15px}
+    #hint{display:none}
+    #prose{font-size:12.5px;bottom:64px}
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="vig"></div>
+<div id="grain"></div>
+<div id="grain" class="b"></div>
+
+<div id="chrome">
+  <div id="plate">Plate vi<b>Staddle</b></div>
+  <div id="hint">hold to set a mark · <i>space</i> for the far one · <i>r</i> to sweep clean</div>
+  <div id="read">
+    beams <span class="n" id="cBeam">0</span>
+    <span class="s" id="cLift">lifted 0</span>
+  </div>
+  <div id="prose"></div>
+  <div id="gauge"><i id="gFill"></i></div>
+  <div id="leave">
+    a mark is a vertical <i>·</i> the span is a belief<br>
+    the one you did not strike is still there
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const cv = document.getElementById('stage');
+  const ctx = cv.getContext('2d', { alpha: false });
+  let W = 0, H = 0, DPR = 1;
+
+  const COL = {
+    void:'#0a0907', deep:'#12100c', umber:'#221c15', sienna:'#4b3626',
+    ochre:'#8b6a44', sand:'#b89b70', bone:'#e9dfca', ember:'#e56a3a', gold:'#e8b45a'
+  };
+
+  // ---- geometry: the two abutments are the frame's edges -------------------
+  const EDGE_L = 0.115;   // left abutment plane (fraction of width)
+  const EDGE_R = 0.885;   // right abutment plane
+  let   spanL = EDGE_L, spanR = EDGE_R, spanY = 0.5, spanH = 0.10; // committed span
+  let   spanActive = false;  // false until the first real mark is struck
+
+  // a mark is a vertical that runs the full height of the span
+  let marks = [];         // {u, kind:'own'|'ghost', born, fade}
+  const MIN_GAP = 0.14;   // a span must be at least this wide to be a span
+  const FILL_FULL = 0.62; // seconds of holding to fill
+  let hold = 0, holding = false;
+  let beams = 0, lifted = 0;
+  let t0 = performance.now();
+  let proseTimer = 0;
+
+  // dust/grains of the plate drift toward the span (the wood opens a little)
+  let motes = [];
+  // ghost marks: the ones from earlier spans that began to assert themselves
+  const GHOST_LIFE = 15.0;
+
+  // ---- prose -------------------------------------------------------------
+  const LINES = [
+    'the span holds only while you believe it does',
+    'there is a mark you never struck, and it is load-bearing',
+    'a beam is a guess that has been agreed with',
+    'the far side was always the same piece of wood',
+    'you keep building toward something that is already carrying you',
+    'the abutment does not meet you halfway; it waits',
+    'measure twice. then believe once.',
+    'the gap is not empty — it is unevenly believed in',
+    'what holds the roof is the part nobody can see',
+    'every span is a promise made by three objects',
+    'the beam you lift is the one that lifts you',
+    'the last mark is always the one that was there first'
+  ];
+  let lineIdx = 0;
+  const proseEl = document.getElementById('prose');
+  function say(line) {
+    proseEl.textContent = line;
+    proseEl.classList.add('on');
+    clearTimeout(proseTimer);
+    proseTimer = setTimeout(() => proseEl.classList.remove('on'), 5200);
+  }
+
+  // ---- canvas sizing ------------------------------------------------------
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W * DPR);
+    cv.height = Math.floor(H * DPR);
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    spanY = 0.5;
+    spanH = Math.max(52, H * 0.10);
+    seedMotes();
+  }
+  window.addEventListener('resize', resize);
+
+  function seedMotes() {
+    motes = [];
+    const n = Math.round((W * H) / 26000);
+    for (let i = 0; i < n; i++) {
+      motes.push({
+        x: Math.random(), y: Math.random(),
+        vx: (Math.random() - 0.5) * 0.0006,
+        vy: (Math.random() - 0.5) * 0.0004,
+        r: 0.6 + Math.random() * 1.6,
+        a: 0.06 + Math.random() * 0.22
+      });
+    }
+  }
+
+  // ---- baked plate: the timber --------------------------------------------
+  // The whole room is one piece of wood: a slowly curving grain, cut by the
+  // two abutment planes, with the span as a dark mouth between them.
+  function drawPlate(time) {
+    // ground
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, COL.void);
+    g.addColorStop(0.42, COL.deep);
+    g.addColorStop(1, '#070604');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // timber body: every horizontal band of the frame is a plank of the same
+    // board, so the grain runs edge to edge behind the span
+    const plankH = Math.max(18, H / 26);
+    for (let y = 0; y < H + plankH; y += plankH) {
+      const t = y / H;
+      const shade = 0.05 + 0.075 * Math.abs(Math.sin(t * 7.3 + 1.2));
+      ctx.fillStyle = `rgba(34,28,21,${shade})`;
+      ctx.fillRect(0, y, W, plankH - 1);
+
+      // the grain line inside the plank
+      ctx.beginPath();
+      const amp = 2.2 + 3.4 * Math.sin(t * 11.0);
+      for (let x = 0; x <= W; x += 14) {
+        const yy = y + plankH * 0.55 +
+          Math.sin(x * 0.011 + t * 9 + time * 0.00004) * amp +
+          Math.sin(x * 0.041 + t * 23) * 0.8;
+        x === 0 ? ctx.moveTo(x, yy) : ctx.lineTo(x, yy);
+      }
+      ctx.strokeStyle = `rgba(139,106,68,${0.06 + 0.09 * Math.abs(Math.cos(t * 5.1))})`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // the two abutment planes: vertical walls of the doorway the span crosses
+    const lx = EDGE_L * W, rx = EDGE_R * W;
+    const wallGrad = (x, dir) => {
+      const gg = ctx.createLinearGradient(x, 0, x + dir * W * 0.05, 0);
+      gg.addColorStop(0, 'rgba(75,54,38,.85)');
+      gg.addColorStop(0.35, 'rgba(34,28,21,.55)');
+      gg.addColorStop(1, 'rgba(18,16,12,0)');
+      return gg;
+    };
+    ctx.fillStyle = wallGrad(lx, 1); ctx.fillRect(lx, 0, W * 0.06, H);
+    ctx.fillStyle = wallGrad(rx, -1); ctx.fillRect(rx - W * 0.06, 0, W * 0.06, H);
+    ctx.strokeStyle = 'rgba(184,155,112,.42)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(lx + .5, 0); ctx.lineTo(lx + .5, H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(rx - .5, 0); ctx.lineTo(rx - .5, H); ctx.stroke();
+
+    // the abutment ends: paired notches, the place a beam would sit
+    ctx.strokeStyle = 'rgba(139,106,68,.30)';
+    for (let i = 0; i < 9; i++) {
+      const yy = H * (0.14 + i * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(lx - 7, yy); ctx.lineTo(lx + 2, yy);
+      ctx.moveTo(rx + 7, yy); ctx.lineTo(rx - 2, yy);
+      ctx.stroke();
+    }
+  }
+
+  // ---- beam geometry ------------------------------------------------------
+  // Draw the committed span: two rails, a hatch of repeated laminations, and
+  // the load path drawn as a shallow catenary. A beam is *many* lines.
+  function drawSpan(time) {
+    const x0 = spanL * W, x1 = spanR * W;
+    const y = spanY * H, h = spanH;
+    const halfH = h * 0.5;
+
+    // mouth: the dark under the span (deeper than the room)
+    const mg = ctx.createLinearGradient(0, y - halfH * 1.5, 0, y + halfH * 1.5);
+    mg.addColorStop(0, 'rgba(10,9,7,0)');
+    mg.addColorStop(0.5, 'rgba(6,5,4,.82)');
+    mg.addColorStop(1, 'rgba(10,9,7,0)');
+    ctx.fillStyle = mg;
+    if (spanActive) ctx.fillRect(x0, y - halfH * 1.5, x1 - x0, halfH * 3);
+
+    // laminations: rails across the span, slightly bowed by the load
+    const n = spanActive ? 11 : 0;
+    for (let i = 0; i < n; i++) {
+      const k = i / (n - 1);                 // 0..1 across the depth
+      const oy = (k - 0.5) * h;
+      const lean = Math.cos(k * Math.PI - Math.PI / 2); // 1 at face, 0 at edge
+      ctx.beginPath();
+      for (let x = x0; x <= x1; x += 6) {
+        const u = (x - x0) / Math.max(1, (x1 - x0));
+        const sag = Math.sin(u * Math.PI) * (4 + 5 * lean) * (holding ? 1 : 0.72);
+        const yy = y + oy + sag;
+        x === x0 ? ctx.moveTo(x, yy) : ctx.lineTo(x, yy);
+      }
+      const a = 0.12 + 0.30 * lean;
+      ctx.strokeStyle = `rgba(232,180,90,${a * 0.8})`;
+      ctx.lineWidth = k > 0.4 && k < 0.6 ? 1.6 : 1;
+      ctx.stroke();
+    }
+
+    if (!spanActive) return;
+
+    // the two rails, the load-bearing faces
+    ctx.strokeStyle = 'rgba(233,223,202,.55)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(x0, y - halfH); ctx.lineTo(x1, y - halfH); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x0, y + halfH); ctx.lineTo(x1, y + halfH); ctx.stroke();
+
+    // the load path: a catenary of ember light that sags as the span widens
+    const sagMax = Math.min(90, 16 + (x1 - x0) * 0.055);
+    ctx.beginPath();
+    for (let x = x0; x <= x1; x += 4) {
+      const u = (x - x0) / Math.max(1, (x1 - x0));
+      const yy = y + Math.sin(u * Math.PI) * sagMax * (holding ? 0.55 : 1);
+      x === x0 ? ctx.moveTo(x, yy) : ctx.lineTo(x, yy);
+    }
+    ctx.strokeStyle = `rgba(229,106,58,${holding ? 0.30 : 0.55})`;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // span faces: each end of the beam is a wedge that meets its abutment
+    ctx.fillStyle = 'rgba(34,28,21,.9)';
+    ctx.beginPath();
+    ctx.moveTo(x0, y - halfH); ctx.lineTo(x0 + 10, y - halfH * 0.45);
+    ctx.lineTo(x0 + 10, y + halfH * 0.45); ctx.lineTo(x0, y + halfH);
+    ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x1, y - halfH); ctx.lineTo(x1 - 10, y - halfH * 0.45);
+    ctx.lineTo(x1 - 10, y + halfH * 0.45); ctx.lineTo(x1, y + halfH);
+    ctx.closePath(); ctx.fill();
+  }
+
+  // ---- marks -------------------------------------------------------------
+  // A mark is a vertical stroke at a position u (0..1), running the height of
+  // the span. 'own' marks are bounded; 'ghost' marks are the ones already there.
+  function drawMark(m, time) {
+    const x = m.u * W;
+    const y = spanY * H;
+    const half = spanH * 0.86;
+    const age = (time - m.born) / 1000;
+    const life = m.kind === 'ghost' ? Math.max(0, 1 - age / GHOST_LIFE) : 1;
+    const grow = m.kind === 'ghost' ? Math.min(1, age * 0.7 + 0.35) : Math.min(1, age * 5);
+
+    ctx.save();
+    if (m.kind === 'ghost') {
+      ctx.strokeStyle = `rgba(232,180,90,${(0.10 + 0.16 * life) * grow})`;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 5]);
+    } else {
+      ctx.strokeStyle = `rgba(233,223,202,${0.86 * grow})`;
+      ctx.lineWidth = 1.6;
+      ctx.shadowColor = 'rgba(232,180,90,.55)';
+      ctx.shadowBlur = 8;
+    }
+    ctx.beginPath();
+    ctx.moveTo(x, y - half * grow);
+    ctx.lineTo(x, y + half * grow);
+    ctx.stroke();
+    ctx.restore();
+
+    // a small tick at the base of every mark — the mark's "foot"
+    ctx.strokeStyle = m.kind === 'ghost'
+      ? `rgba(232,180,90,${0.14 * life})` : 'rgba(184,155,112,.6)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x - 5, y + half + 8); ctx.lineTo(x + 5, y + half + 8);
+    ctx.stroke();
+  }
+
+  // ---- the load path between the marks: the span is drawn *between* them ---
+  function drawBetweenMarks(time) {
+    const own = marks.filter(m => m.kind === 'own').sort((a, b) => a.u - b.u);
+    if (own.length < 2) return;
+    const a = own[own.length - 2], b = own[own.length - 1];
+    const x0 = a.u * W, x1 = b.u * W;
+    if (x1 - x0 < 2) return;
+    const y = spanY * H;
+    const sag = Math.min(70, 10 + (x1 - x0) * 0.05);
+    ctx.beginPath();
+    for (let x = x0; x <= x1; x += 4) {
+      const u = (x - x0) / (x1 - x0);
+      const yy = y + Math.sin(u * Math.PI) * sag;
+      x === x0 ? ctx.moveTo(x, yy) : ctx.lineTo(x, yy);
+    }
+    ctx.strokeStyle = 'rgba(229,106,58,.34)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 7]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // the midpoint: the place the span is measured
+    const mx = (x0 + x1) / 2, my = y + sag;
+    ctx.fillStyle = 'rgba(232,180,90,.55)';
+    ctx.beginPath(); ctx.arc(mx, my, 1.7, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // ---- the live mark: what the hand is currently making --------------------
+  function drawLiveMark(time) {
+    const x = pointer.x * W;
+    if (x < EDGE_L * W || x > EDGE_R * W) return;
+    const y = spanY * H, half = spanH * 0.86;
+    const fill = Math.min(1, hold / FILL_FULL);
+    const a = 0.12 + 0.55 * fill;
+    ctx.strokeStyle = `rgba(233,223,202,${a})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x, y - half * fill);
+    ctx.lineTo(x, y + half * fill);
+    ctx.stroke();
+
+    // the taper of the ember as the hand waits
+    ctx.strokeStyle = `rgba(229,106,58,${0.16 + 0.34 * fill})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + 7, y - half * fill * 0.75);
+    ctx.lineTo(x + 7, y + half * fill * 0.75);
+    ctx.stroke();
+
+    // the 5% nudge: the hand is always allowed to be almost right
+    const near = marks.find(m => m.kind === 'own' && Math.abs(m.u - pointer.x) < 0.012);
+    if (near) {
+      ctx.strokeStyle = 'rgba(232,180,90,.5)';
+      ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+
+  // ---- motes --------------------------------------------------------------
+  function drawMotes(dt, time) {
+    // they drift toward the span — the wood's edges are mildly attractive
+    const sy = spanY * H;
+    for (const m of motes) {
+      const dx = (spanL + spanR) * 0.5 - m.x;
+      const dy = spanY - m.y;
+      m.vx += dx * 0.00016 * dt + (Math.random() - 0.5) * 0.0004;
+      m.vy += dy * 0.00022 * dt + (Math.random() - 0.5) * 0.0003;
+      m.vx *= 0.996; m.vy *= 0.996;
+      m.x += m.vx * dt; m.y += m.vy * dt;
+      if (m.x < 0) m.x = 1; if (m.x > 1) m.x = 0;
+      if (m.y < 0) m.y = 1; if (m.y > 1) m.y = 0;
+
+      const gx = m.x * W, gy = m.y * H;
+      const dist = Math.abs(gy - sy);
+      const nearSpan = Math.max(0, 1 - dist / (H * 0.34));
+      ctx.fillStyle = `rgba(184,155,112,${m.a * (0.4 + 0.6 * nearSpan)})`;
+      ctx.beginPath(); ctx.arc(gx, gy, m.r, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // ---- seam: the place the span is "read" ---------------------------------
+  function drawSeam(time) {
+    const x = (spanL + spanR) * 0.5 * W;
+    const y = spanY * H;
+    const pulse = 0.28 + 0.16 * Math.sin(time * 0.0011);
+    ctx.strokeStyle = `rgba(232,180,90,${pulse * 0.45})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y - spanH * 1.4);
+    ctx.lineTo(x, y + spanH * 1.4);
+    ctx.stroke();
+    // the seam's tick: a numberless measure mark
+    ctx.strokeStyle = `rgba(232,180,90,${pulse})`;
+    ctx.beginPath();
+    ctx.moveTo(x - 4, y + spanH * 1.4); ctx.lineTo(x + 4, y + spanH * 1.4);
+    ctx.stroke();
+  }
+
+  // ---- state --------------------------------------------------------------
+  const pointer = { x: 0.5, y: 0.5, px: 0.5 };
+
+  function commitMark() {
+    if (hold < FILL_FULL * 0.5) return;
+    let u = pointer.x;
+    // the 5% nudge — a mark will find a nearby existing one rather than
+    // refusing to exist; the two are within 1.2% of the frame
+    const near = marks.find(m => m.kind === 'own' && Math.abs(m.u - u) < 0.012);
+    if (near) u = near.u;
+
+    // a span needs room: reject a mark that would make the span less than
+    // MIN_GAP from the middle of the frame or from the abutments.
+    if (u < EDGE_L + 0.01 || u > EDGE_R - 0.01) { hold = 0; return; }
+    const existing = marks.filter(m => m.kind === 'own');
+    if (existing.some(m => Math.abs(m.u - u) < 0.012)) { hold = 0; return; }
+    marks.push({ u, kind: 'own', born: performance.now(), fade: 0 });
+    if (marks.length > 12) marks.shift();
+
+    // every new mark re-tests the span: the span is always the two most recent
+    // marks that are wider than MIN_GAP apart
+    const own = marks.filter(m => m.kind === 'own').sort((a, b) => a.u - b.u);
+    let best = null;
+    for (let i = 0; i < own.length - 1; i++) {
+      const d = own[i + 1].u - own[i].u;
+      if (d > MIN_GAP && (!best || d > best.gap)) best = { gap: d, a: own[i], b: own[i + 1] };
+    }
+    if (best) {
+      spanL = best.a.u; spanR = best.b.u; spanActive = true;
+      // lift: a wider span lifts the head of the doorway a little
+      const lift = Math.min(1, (best.gap - MIN_GAP) / 0.42);
+      spanY = 0.5 + (Math.random() - 0.5) * 0.04 * lift;
+      spanH = Math.max(46, H * 0.085 * (1 + lift * 0.5));
+      lifted = Math.round(lift * 100);
+      beams++;
+      document.getElementById('cBeam').textContent = beams;
+      document.getElementById('cLift').textContent = 'lifted ' + lifted;
+      say(LINES[lineIdx++ % LINES.length]);
+    }
+    hold = 0;
+  }
+
+  function addGhost() {
+    // A ghost is a mark you did not strike. It appears at a position near the
+    // centre of a committed span, with a kind that owns nothing and must be
+    // lifted by a real mark to be retired.
+    if (marks.filter(m => m.kind === 'ghost').length > 5) return;
+    const mid = (spanL + spanR) / 2;
+    const u = mid + (Math.random() - 0.5) * 0.045;
+    if (u < EDGE_L + 0.02 || u > EDGE_R - 0.02) return;
+    marks.push({ u, kind: 'ghost', born: performance.now(), fade: 0 });
+  }
+
+  // ---- input --------------------------------------------------------------
+  function setPointer(cx, cy) {
+    pointer.px = pointer.x;
+    pointer.x = cx / W;
+    pointer.y = cy / H;
+    pointer.x = Math.max(0, Math.min(1, pointer.x));
+    pointer.y = Math.max(0, Math.min(1, pointer.y));
+  }
+  window.addEventListener('pointermove', e => setPointer(e.clientX, e.clientY));
+  window.addEventListener('pointerdown', e => {
+    setPointer(e.clientX, e.clientY);
+    holding = true;
+  });
+  window.addEventListener('pointerup', () => {
+    if (holding) { commitMark(); holding = false; }
+  });
+  window.addEventListener('pointercancel', () => { holding = false; hold = 0; });
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!holding) { holding = true; pointer.x = 0.5; }
+    }
+    if (e.key === 'r' || e.key === 'R') {
+      marks = []; spanL = EDGE_L; spanR = EDGE_R; spanY = 0.5; spanActive = false;
+      spanH = Math.max(52, H * 0.10); beams = 0; lifted = 0; hold = 0;
+      document.getElementById('cBeam').textContent = '0';
+      document.getElementById('cLift').textContent = 'lifted 0';
+    }
+  });
+  window.addEventListener('keyup', e => {
+    if (e.code === 'Space') {
+      if (holding) { commitMark(); holding = false; }
+    }
+  });
+
+  // ---- main loop ----------------------------------------------------------
+  let last = performance.now(), ghostClock = 0;
+
+  function frame(now) {
+    const dt = Math.min(40, now - last);
+    last = now;
+
+    // hold accumulates while a hand is down
+    if (holding) hold = Math.min(FILL_FULL * 1.2, hold + dt / 1000);
+    else hold = Math.max(0, hold - dt / 250);
+    const fill = Math.min(1, hold / FILL_FULL);
+    const gFill = document.getElementById('gFill');
+    gFill.style.width = (fill * 100).toFixed(1) + '%';
+    gFill.style.background = fill > 0.85 ? COL.ember : (fill > 0.4 ? COL.gold : COL.ochre);
+
+    // ghosts decay; the ones that have died are removed
+    const keep = [];
+    for (const m of marks) {
+      const age = (now - m.born) / 1000;
+      if (m.kind === 'ghost' && age > GHOST_LIFE) continue;
+      keep.push(m);
+    }
+    marks = keep;
+
+    // a ghost arrives every ~6.5s while the span is committed, three at most
+    ghostClock += dt;
+    if (ghostClock > 6500 && marks.some(m => m.kind === 'own') &&
+        Math.abs(spanR - spanL) > MIN_GAP * 0.6) {
+      ghostClock = 0;
+      if (Math.random() < 0.55) addGhost();
+    }
+
+    // ---- draw -------------------------------------------------------------
+    drawPlate(now);
+    drawSpan(now);
+    drawBetweenMarks(now);
+
+    // committed marks, oldest first so the newest sits on top
+    const own = marks.filter(m => m.kind === 'own').sort((a, b) => a.born - b.born);
+    for (const m of own) drawMark(m, now);
+
+    // ghost marks are drawn *under* the span's own light, as faint gold strokes
+    const ghosts = marks.filter(m => m.kind === 'ghost');
+    const savedAlpha = ctx.globalAlpha;
+    ctx.globalAlpha = 0.9;
+    for (const m of ghosts) drawMark(m, now);
+    ctx.globalAlpha = savedAlpha;
+
+    drawSeam(now);
+    drawMotes(dt, now);
+    if (holding) drawLiveMark(now);
+
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  requestAnimationFrame(frame);
+
+  // the plate's opening line, once, then quiet
+  setTimeout(() => say(LINES[0]), 900);
+})();
+</script>
+</body>
+</html>
