@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Interline — the margin between the lines</title>
+<style>
+  :root{
+    --void:#080a09;
+    --deep:#0f1211;
+    --leaf:#1c1a17;
+    --moss:#6f7a5e;
+    --cress:#a8b08f;
+    --meridian:#8f8a70;
+    --sun:#d9b25c;
+    --day:#ece0c4;
+    --coral:#d2735a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:
+      radial-gradient(120% 100% at 50% 112%, #232019 0%, #131412 46%, #080a09 100%);
+    color:var(--cress);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+    cursor:crosshair;
+    touch-action:none;
+  }
+
+  /* paper grain, fine and slow — the page is a book, not a screen */
+  #grain{
+    position:fixed;inset:-50%;pointer-events:none;opacity:.055;
+    background-image:radial-gradient(#fff 1px, transparent 1px);
+    background-size:3px 3px;
+    animation:breathe 11s ease-in-out infinite;
+  }
+  @keyframes breathe{0%,100%{transform:translate(0,0)}50%{transform:translate(1px,-1px)}}
+
+  #vignette{
+    position:fixed;inset:0;pointer-events:none;
+    box-shadow:inset 0 0 190px 52px rgba(0,0,0,.74);
+  }
+
+  /* the leaf: one page, ruled, with a gutter that is a living seam */
+  #leaf{
+    position:fixed;inset:0;
+    display:flex;align-items:center;justify-content:center;
+    padding:64px 40px 78px;
+  }
+  #page{
+    position:relative;
+    width:min(1180px,94vw);
+    height:min(700px,78vh);
+    display:flex;
+    align-items:stretch;
+  }
+  .side{
+    position:relative;
+    flex:1 1 0;
+    padding:34px 30px 26px;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    overflow:hidden;
+  }
+  /* the rules of the page — eleven lines, whatever the leaf */
+  .rule{
+    position:absolute;left:0;right:0;height:1px;
+    background:rgba(168,176,143,.09);
+    pointer-events:none;
+  }
+  .side.left{padding-right:38px}
+  .side.right{padding-left:38px}
+
+  /* the gutter — a lit seam between the two pages */
+  #gutter{
+    position:absolute;
+    left:50%;top:-14px;bottom:-14px;
+    width:2px;margin-left:-1px;
+    background:linear-gradient(to bottom,
+      rgba(217,178,92,0) 0%,
+      rgba(217,178,92,.34) 14%,
+      rgba(217,178,92,.62) 50%,
+      rgba(217,178,92,.34) 86%,
+      rgba(217,178,92,0) 100%);
+    pointer-events:none;
+    filter:blur(.4px);
+    transition:filter .4s ease, opacity .4s ease;
+  }
+  #gutter.warm{
+    background:linear-gradient(to bottom,
+      rgba(236,224,196,0) 0%,
+      rgba(236,224,196,.52) 16%,
+      rgba(255,247,226,.92) 50%,
+      rgba(236,224,196,.52) 84%,
+      rgba(236,224,196,0) 100%);
+    filter:blur(1px);
+  }
+  #gutter.night{opacity:.35;filter:blur(1.4px)}
+
+  .ln{
+    position:relative;
+    display:block;
+    font-size:clamp(13px,1.62vw,19px);
+    line-height:1.72;
+    letter-spacing:.012em;
+    color:var(--cress);
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    user-select:none;
+    -webkit-user-select:none;
+    transition:opacity .2s linear;
+  }
+  .side.left .ln{text-align:right;color:#8b9478}
+  .side.right .ln{text-align:left;color:var(--cress)}
+
+  .w{position:relative;display:inline-block;white-space:nowrap}
+  .w .sh{opacity:.07;color:#7c8569;filter:blur(.6px)}
+  .w .st{display:inline-block;position:relative;vertical-align:bottom}
+  .w .mk{
+    position:absolute;left:0;bottom:-.08em;
+    width:100%;height:1px;
+    background:linear-gradient(90deg,transparent,rgba(143,138,112,.55),transparent);
+    pointer-events:none;
+  }
+
+  /* the seam that interrupts this line */
+  .seam{
+    display:inline-block;
+    width:0;
+    vertical-align:middle;
+    height:1.15em;
+    margin:0 .16em;
+    background:linear-gradient(to bottom,rgba(217,178,92,0),rgba(217,178,92,.8),rgba(217,178,92,0));
+    transition:width .3s cubic-bezier(.2,.8,.2,1), opacity .3s ease;
+    opacity:0;
+  }
+  .seam.open{width:.62em;opacity:1}
+
+  .tail{
+    display:inline-block;margin-left:.44em;
+    font-size:.52em;letter-spacing:.2em;text-transform:uppercase;
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;
+    color:rgba(143,138,112,.55);
+    transform:translateY(-.22em);
+  }
+  .tail.lit{color:var(--sun)}
+
+  /* HUD */
+  .hud{
+    position:fixed;left:0;right:0;
+    display:flex;justify-content:space-between;align-items:flex-start;
+    padding:22px 30px;
+    letter-spacing:.18em;text-transform:uppercase;
+    font-size:10px;
+    font-family:ui-monospace,"SF Mono",Menlo,monospace;
+    color:#6b735a;
+    pointer-events:none;
+    z-index:5;
+  }
+  .hud.top{top:0}
+  .hud.bottom{bottom:0;align-items:flex-end;letter-spacing:.1em;text-transform:none;font-size:11px}
+  #title{
+    position:fixed;left:30px;top:26px;
+    font-family:"Iowan Old Style",Palatino,serif;
+    font-size:13px;letter-spacing:.42em;text-transform:uppercase;
+    color:var(--meridian);
+    pointer-events:none;
+    z-index:6;
+  }
+  #title small{display:block;letter-spacing:.14em;font-size:9.5px;color:#5d6450;margin-top:7px;text-transform:none}
+  #want{color:var(--sun)}
+  #dusk{
+    color:var(--meridian);
+    max-width:30ch;text-align:right;line-height:1.7;
+    letter-spacing:0;font-family:"Iowan Old Style",Palatino,serif;font-size:12.5px;
+  }
+  #dusk b{color:var(--day);font-weight:400}
+  #kept{
+    position:fixed;right:30px;bottom:26px;
+    color:var(--sun);letter-spacing:.18em;text-transform:uppercase;
+    font-size:10px;font-family:ui-monospace,"SF Mono",Menlo,monospace;
+    pointer-events:none;z-index:6;opacity:.85;
+  }
+  #kept em{font-style:normal;color:#6b735a}
+
+  /* the leaf turns at dusk */
+  #turn{
+    position:fixed;inset:0;z-index:20;pointer-events:none;
+    opacity:0;
+    background:linear-gradient(90deg,rgba(8,10,9,0) 30%,rgba(236,224,196,.10) 50%,rgba(8,10,9,0) 70%);
+    transition:opacity .9s ease;
+  }
+  #turn.on{opacity:1}
+</style>
+</head>
+<body>
+<div id="grain"></div>
+<div id="vignette"></div>
+
+<div id="title">Interline<small>a margin you are allowed to widen</small></div>
+
+<div class="hud top">
+  <span>gutter <span id="want">0.00</span> · lines <span id="lines">0</span></span>
+  <span id="dusk"></span>
+</div>
+
+<div id="leaf">
+  <div id="page">
+    <div class="side left" id="leftSide"></div>
+    <div id="gutter"></div>
+    <div class="side right" id="rightSide"></div>
+  </div>
+</div>
+
+<div class="hud bottom">
+  <span>drag either side of the seam · or hold <b>space</b> · <b>R</b> reseeds the leaf</span>
+  <span id="verdict">—</span>
+</div>
+<div id="kept">kept <em id="kCount">0</em> / 9</div>
+<div id="turn"></div>
+
+<script>
+(function(){
+  'use strict';
+
+  /* ------------------------------------------------------------------ *
+   * INTERLINE
+   * A margin you are allowed to widen.
+   *
+   * The page is ruled for eleven lines a side. Each line is a sentence the
+   * dusk has been eating from its middle outward. You do not turn the page.
+   * You hold a gap open in the middle of one line long enough for the dusk
+   * to cross it — and then the margin, not the words, is what you keep.
+   * ------------------------------------------------------------------ */
+
+  var LINES = 11;
+  var BASE_MS = 7000;
+  var HEAT_UP = 0.42;
+  var COOL = 0.55;
+  var REACH = 0.16;
+  var NEED = 9;
+
+  var SCRIPT = [
+    {a:'the day had finished and had not yet', b:'been forgotten', eaten:'forgotten'},
+    {a:'a door in the wall was sometimes there', b:'and sometimes not', eaten:'sometimes'},
+    {a:'we kept the light on for a guest', b:'who never said which', eaten:'never'},
+    {a:'the room remembered the sound of', b:'a name being called', eaten:'called'},
+    {a:'between one and the other is', b:'the whole of the way', eaten:'whole'},
+    {a:'she left her coat on the chair', b:'as a promise of return', eaten:'promise'},
+    {a:'the river went on without', b:'asking the bank', eaten:'asking'},
+    {a:'nothing ends, it only', b:'becomes a margin', eaten:'becomes'},
+    {a:'we are what is left of', b:'what we were reading', eaten:'reading'},
+    {a:'the seam is not a wall it is', b:'the widest part of the page', eaten:'widest'},
+    {a:'and still the line turns toward', b:'the light it cannot reach', eaten:'toward'}
+  ];
+
+  var seam = document.getElementById('gutter');
+  var leftSide = document.getElementById('leftSide');
+  var rightSide = document.getElementById('rightSide');
+  var wantEl = document.getElementById('want');
+  var linesEl = document.getElementById('lines');
+  var duskEl = document.getElementById('dusk');
+  var verdictEl = document.getElementById('verdict');
+  var kCountEl = document.getElementById('kCount');
+  var turnEl = document.getElementById('turn');
+
+  var W = 1000, H = 700;
+  function measure(){
+    W = window.innerWidth;
+    H = window.innerHeight;
+  }
+  window.addEventListener('resize', measure);
+  measure();
+
+  var state = {
+    down: false,
+    spaceDown: false,
+    x: 0, y: 0,
+    open: 0,
+    holding: false,
+    kept: 0,
+    t: 0,
+    since: 0,
+    page: 0
+  };
+
+  var lines = [];
+  var live = null;
+
+  function buildLines(){
+    leftSide.innerHTML = '';
+    rightSide.innerHTML = '';
+    for (var i = 0; i < LINES; i++){
+      var pct = (28 + i * (100 - 56) / (LINES - 1)) + '%';
+      var r1 = document.createElement('div');
+      r1.className = 'rule';
+      r1.style.top = pct;
+      leftSide.appendChild(r1);
+      var r2 = document.createElement('div');
+      r2.className = 'rule';
+      r2.style.top = pct;
+      rightSide.appendChild(r2);
+    }
+
+    lines = SCRIPT.map(function(s, i){
+      var ln = {
+        i: i, a: s.a, b: s.b, eaten: s.eaten,
+        t: (i * 0.137) % 0.72,
+        live: false,
+        heat: 0,
+        kept: false,
+        _cy: 0,
+        elL: null, elR: null,
+        seamL: null, seamR: null,
+        tailL: null, tailR: null,
+        wordsL: [], wordsR: []
+      };
+      ln.elL = makeRow(ln, 'left');
+      ln.elR = makeRow(ln, 'right');
+      leftSide.appendChild(ln.elL);
+      rightSide.appendChild(ln.elR);
+      return ln;
+    });
+  }
+
+  /* Render one reading of a line. Every word gets its own seam token, so
+     the gap can open anywhere the hand has taught it to; the word the dusk
+     takes is the one whose seam survives to the far side of the page. */
+  function makeRow(ln, side){
+    var row = document.createElement('span');
+    row.className = 'ln';
+    var text = side === 'left' ? ln.a : ln.b;
+    var terms = text.split(' ');
+    var words = [];
+
+    terms.forEach(function(term, k){
+      if (k > 0) row.appendChild(document.createTextNode(' '));
+      var w = document.createElement('span');
+      w.className = 'w';
+      var strip = document.createElement('span');
+      strip.className = 'sh';
+      strip.textContent = term;
+      var st = document.createElement('span');
+      st.className = 'st';
+      st.textContent = term;
+
+      var ms = document.createElement('span');
+      ms.className = 'seam';
+      if (term === ln.eaten){
+        var cut = Math.max(1, Math.round(term.length * 0.5));
+        st.textContent = '';
+        st.appendChild(document.createTextNode(term.slice(0, cut)));
+        st.appendChild(ms);
+        st.appendChild(document.createTextNode(term.slice(cut)));
+        w.classList.add('eaten');
+      }
+      if (side === 'left') ln.seamL = ms; else ln.seamR = ms;
+
+      var mk = document.createElement('span');
+      mk.className = 'mk';
+      st.appendChild(mk);
+      w._strip = strip; w._st = st; w._mk = mk;
+      w.appendChild(strip);
+      w.appendChild(st);
+      row.appendChild(w);
+      words.push(w);
+    });
+
+    var tail = document.createElement('span');
+    tail.className = 'tail';
+    tail.textContent = side === 'left' ? ('\u00b7' + (ln.i + 1)) : ((ln.i + 1) + '\u00b7');
+    row.appendChild(tail);
+    if (side === 'left'){ ln.tailL = tail; ln.wordsL = words; }
+    else { ln.tailR = tail; ln.wordsR = words; }
+
+    return row;
+  }
+
+  var PROSE = {
+    first: 'the leaf is ruled for eleven. you are here for nine.',
+    held: ['a line can be kept open.', 'the seam stays if you do.', 'one more.'],
+    lost: ['it closed without you.', 'the margin took it.'],
+    dusk: 'dusk. the leaf turns.'
+  };
+  var lastSpoke = -10;
+  var lastText = '';
+  function speak(txt){
+    if (txt === lastText && state.t - lastSpoke < 9) return;
+    if (state.t - lastSpoke < 2.4) return;
+    lastSpoke = state.t;
+    lastText = txt;
+    duskEl.textContent = txt;
+  }
+
+  /* ---- pointer ---- */
+  function onDown(e){
+    state.down = true;
+    var p = e.touches ? e.touches[0] : e;
+    state.x = p.clientX; state.y = p.clientY;
+  }
+  function onMove(e){
+    if (!state.down) return;
+    var p = e.touches ? e.touches[0] : e;
+    state.x = p.clientX; state.y = p.clientY;
+  }
+  function onUp(){ state.down = false; }
+
+  window.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  window.addEventListener('touchstart', onDown, {passive:true});
+  window.addEventListener('touchmove', onMove, {passive:true});
+  window.addEventListener('touchend', onUp);
+
+  window.addEventListener('keydown', function(e){
+    if (e.code === 'Space'){ e.preventDefault(); state.spaceDown = true; }
+    if (e.key === 'r' || e.key === 'R') reset();
+  });
+  window.addEventListener('keyup', function(e){
+    if (e.code === 'Space') state.spaceDown = false;
+  });
+
+  function reset(){
+    state.kept = 0; state.page = 0; state.t = 0; state.open = 0; state.since = 0;
+    kCountEl.textContent = '0';
+    live = null;
+    lines.forEach(function(ln){
+      ln.t = (ln.i * 0.137) % 0.72;
+      ln.live = false; ln.heat = 0; ln.kept = false;
+      if (ln.seamL) ln.seamL.classList.remove('open');
+      if (ln.seamR) ln.seamR.classList.remove('open');
+      if (ln.tailL) ln.tailL.classList.remove('lit');
+      if (ln.tailR) ln.tailR.classList.remove('lit');
+    });
+    verdictEl.textContent = '—';
+    speak(PROSE.first);
+  }
+
+  function layoutLineCentres(){
+    for (var i = 0; i < lines.length; i++){
+      var r = lines[i].elL.getBoundingClientRect();
+      lines[i]._cy = r.top + r.height * 0.5;
+    }
+  }
+
+  /* ---- the one question asked each frame ----
+     Is the hand in the margin? The margin is the band either side of the
+     seam at the live line's height. Not a click, not a key: proximity. */
+  function handInMargin(ln){
+    if (!state.down && !state.spaceDown) return false;
+    if (state.spaceDown) return true;
+    var mid = W * 0.5;
+    var dx = Math.abs(state.x - mid) / W;
+    if (dx > REACH) return false;
+    var band = (H / LINES) * 0.62;
+    return Math.abs(state.y - ln._cy) < band;
+  }
+
+  var prev = performance.now();
+  var lastLayout = 0;
+
+  function frame(now){
+    var dt = Math.min(0.05, (now - prev) / 1000);
+    prev = now;
+    state.t += dt;
+
+    if (now - lastLayout > 240){ layoutLineCentres(); lastLayout = now; }
+
+    /* the live line: the first unkept line still walking its own clock
+       toward 1. Its clock runs on the page's time, not the hand's. */
+    var candidate = null;
+    for (var i = 0; i < lines.length; i++){
+      var l = lines[i];
+      if (l.kept) continue;
+      l.t += dt / (BASE_MS / 1000);
+      if (l.live || l.t >= 1){
+        if (!l.live){ l.live = true; l.heat = 0; }
+        candidate = l;
+        break;
+      }
+    }
+    if (candidate) live = candidate;
+
+    var inMargin = live ? handInMargin(live) : false;
+    state.holding = inMargin;
+
+    if (live && live.live){
+      if (inMargin) live.heat = Math.min(1, live.heat + dt * HEAT_UP);
+      else live.heat = Math.max(0, live.heat - dt * COOL);
+
+      if (live.heat >= 1){
+        live.kept = true;
+        live.live = false;
+        state.kept++;
+        kCountEl.textContent = String(state.kept);
+        if (live.seamL) live.seamL.classList.add('open');
+        if (live.seamR) live.seamR.classList.add('open');
+        if (live.tailL) live.tailL.classList.add('lit');
+        if (live.tailR) live.tailR.classList.add('lit');
+        verdictEl.textContent = 'kept — the margin holds';
+        speak(PROSE.held[Math.min(PROSE.held.length - 1, state.kept % PROSE.held.length)]);
+        state.since = 0;
+        live = null;
+      }
+    }
+
+    /* the gutter's width is the live line's heat: the seam is not a line,
+       it is a breath the page is holding */
+    var target = (live && live.live) ? live.heat : 0;
+    state.open += (target - state.open) * Math.min(1, dt * 6);
+    var wpx = 2 + state.open * 7;
+    seam.style.width = wpx + 'px';
+    seam.style.marginLeft = (-wpx / 2) + 'px';
+    seam.classList.toggle('warm', state.open > 0.14);
+    seam.classList.toggle('night', state.kept >= NEED);
+
+    /* per-line: the erosion of the page by its own clock, and the seams */
+    for (var j = 0; j < lines.length; j++){
+      var q = lines[j];
+      var s = (q === live && q.live) ? q.heat : (q.kept ? 1 : 0);
+      if (q.seamL) q.seamL.classList.toggle('open', s > 0.18);
+      if (q.seamR) q.seamR.classList.toggle('open', s > 0.18);
+
+      if (!q.kept){
+        var e = Math.max(0, Math.min(1, q.t));
+        q.elR.style.opacity = String(1 - e * 0.78);
+        q.elL.style.opacity = String(1 - e * 0.60);
+        /* the line's own words thin from the middle outward as t grows */
+        var thin = 1 - e * 0.55;
+        for (var k = 0; k < q.wordsR.length; k++){
+          var wd = q.wordsR[k];
+          wd._mk.style.width = (thin * 100) + '%';
+          wd._strip.style.opacity = String(0.07 * (1 + e));
+        }
+      } else {
+        q.elR.style.opacity = '1';
+        q.elL.style.opacity = '.72';
+      }
+    }
+
+    /* the leaf turns once, at nine kept */
+    if (state.kept >= NEED && state.page === 0){
+      state.page = 1;
+      turnEl.classList.add('on');
+      setTimeout(function(){ turnEl.classList.remove('on'); }, 900);
+      speak(PROSE.dusk);
+      verdictEl.textContent = 'nine kept — the leaf will turn';
+    }
+    /* the room's silence is a function of your activity, not a timer */
+    state.since += dt;
+    if (state.since > 14 && state.kept < NEED){
+      state.since = 0;
+      if (live && live.live) speak(PROSE.held[0]);
+    }
+
+    wantEl.textContent = state.open.toFixed(2);
+    linesEl.textContent = String(LINES - state.kept);
+
+    requestAnimationFrame(frame);
+  }
+
+  buildLines();
+  layoutLineCentres();
+  speak(PROSE.first);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
