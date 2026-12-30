@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Knothole — the seam that is a clock</title>
+<style>
+  :root{
+    --void:#04040a;
+    --deep:#08080f;
+    --iron:#101018;
+    --ash:#1b1b26;
+    --smoke:#33333f;
+    --steel:#6a6a7a;
+    --pale:#a8a8b8;
+    --cyan:#35f2d8;
+    --pink:#ff2f7a;
+    --green:#b6ff3a;
+    --amber:#ffb347;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:
+      radial-gradient(120% 110% at 50% 50%, #0c0c14 0%, #06060c 55%, #030306 100%);
+    color:var(--pale);
+    font-family:"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+    overflow:hidden;
+    cursor:crosshair;
+    touch-action:none;
+    -webkit-font-smoothing:antialiased;
+  }
+  #stage{position:fixed;inset:0;display:block}
+  #glow{
+    position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(58% 58% at 50% 50%, rgba(53,242,216,.035) 0%, transparent 70%);
+    mix-blend-mode:screen;
+  }
+  #vignette{
+    position:fixed;inset:0;pointer-events:none;
+    box-shadow:inset 0 0 220px 60px rgba(0,0,0,.85);
+  }
+  #grain{
+    position:fixed;inset:-50%;pointer-events:none;opacity:.05;
+    background-image:radial-gradient(#fff 1px, transparent 1px);
+    background-size:3px 3px;
+    animation:drift 9s steps(3) infinite;
+  }
+  @keyframes drift{0%{transform:translate(0,0)}33%{transform:translate(1px,-1px)}66%{transform:translate(-1px,1px)}100%{transform:translate(0,0)}}
+
+  .corner{position:fixed;pointer-events:none;font-size:11px;letter-spacing:.18em;text-transform:uppercase}
+  #tl{left:26px;top:22px;max-width:34ch}
+  #tr{right:26px;top:22px;text-align:right}
+  #bl{left:26px;bottom:22px;max-width:46ch;line-height:1.7}
+  #br{right:26px;bottom:22px;text-align:right;line-height:1.8}
+
+  #title{color:var(--cyan);font-size:13px;letter-spacing:.42em;text-shadow:0 0 18px rgba(53,242,216,.45)}
+  #sub{color:var(--steel);font-size:10px;letter-spacing:.22em;margin-top:7px}
+  .stat{color:var(--steel);font-size:10px;letter-spacing:.2em}
+  .stat b{color:var(--pink);font-weight:400;font-variant-numeric:tabular-nums;letter-spacing:.1em}
+  #rho{color:var(--cyan);font-variant-numeric:tabular-nums}
+  #prose{color:var(--pale);font-size:12px;letter-spacing:.06em;line-height:1.85;font-family:"Iowan Old Style","Palatino Linotype",Palatino,serif;font-style:italic;opacity:.82;transition:opacity .5s}
+  #prose.flick{opacity:.28}
+  #keys{color:var(--smoke);font-size:10px;letter-spacing:.16em;margin-top:12px;text-transform:none}
+  #keys span{color:var(--steel)}
+  .bar{height:1px;background:rgba(255,255,255,.08);position:relative;margin:10px 0 0;overflow:hidden}
+  .bar i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,var(--cyan),var(--pink));width:0%}
+  #stalls{position:fixed;inset:0;pointer-events:none;z-index:8;display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .18s}
+  #stalls.on{opacity:1}
+  #stalls div{
+    font-size:10px;letter-spacing:.52em;color:var(--amber);
+    text-shadow:0 0 26px rgba(255,179,71,.6);
+    text-transform:uppercase;text-align:center;padding:0 20px;
+  }
+  #cursorRead{color:var(--green);font-size:10px;letter-spacing:.14em;opacity:.8}
+  #cursorRead b{color:var(--green);font-weight:400}
+  @media (max-width:640px){
+    #tl,#tr,#bl,#br{font-size:10px}
+    #bl{max-width:30ch}
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="glow"></div>
+<div id="vignette"></div>
+<div id="grain"></div>
+
+<div class="corner" id="tl">
+  <div id="title">KNOTHOLE</div>
+  <div id="sub">a seam with a rotation number</div>
+  <div class="bar"><i id="barFill"></i></div>
+</div>
+
+<div class="corner" id="tr">
+  <div class="stat">gap width <b id="rho">0.000</b></div>
+  <div class="stat">stalls <b id="stallN">0</b></div>
+  <div class="stat">closures <b id="closeN">0</b></div>
+  <div class="stat">orbit <b id="ratio">—</b></div>
+</div>
+
+<div class="corner" id="bl">
+  <div id="prose">A seam in a floor is a clock. It counts how much of its own width you may keep, and the answer is never a whole.</div>
+  <div id="keys">hold <span>the seam</span> · <span>space</span> holds at centre · <span>R</span> recuts the floor</div>
+</div>
+
+<div class="corner" id="br">
+  <div id="cursorRead">pointer <b>—</b></div>
+  <div class="stat">seam <b id="curSeam">—</b></div>
+</div>
+
+<div id="stalls"><div>the orbit closed<br>a rational width</div></div>
+
+<script>
+/* ============================================================
+   KNOTHOLE
+
+   The floor is a ring of ten thresholds (nine seams and the wrap).
+   Each seam has a WIDTH: the measured gap that is yours to walk in.
+
+   The circle map:   x(n+1) = x(n) + step(x(n))  (mod 1)
+   with  step(x) = .38 + .62 * widthOfGapContaining(x).
+
+   That is a real rotation-vaccination (circle map) iterate: the
+   travel per step depends on where you are, not who you are. A
+   narrow gap steps small, a wide gap steps large. The resulting
+   orbit is deterministic and can only do one of two things:
+
+     (a) close — fall into a short repeating list of gaps, which is
+         a rational rotation number. The seam has stopped being a
+         passage; it is a pattern you can be held in;
+     (b) circulate — visit seams in an order that never quite
+         repeats. That is the open, irrational winding, and the
+         only thing you can do with the hand is hold the seam you
+         are inside, which narrows its width and pulls the map
+         back toward the closure (a).
+
+   What the piece keeps: STALLS (an orbit that closed on its own)
+   and CLOSURES (a seam you held down until it sealed to a wall —
+   the gap went to zero and the ring lost a passage). The hand
+   only adds pressure toward a wall; it can't open anything.
+   ============================================================ */
+
+const cv = document.getElementById('stage');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+
+/* ---------- palette ---------- */
+const C = {
+  void:[4,4,10], deep:[8,8,15], ash:[27,27,38],
+  smoke:[51,51,63], steel:[106,106,122], pale:[168,168,184],
+  cyan:[53,242,216], pink:[255,47,122], green:[182,255,58], amber:[255,179,71]
+};
+const rgba = (c,a)=>`rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+/* ---------- deterministic RNG (xorshift) ---------- */
+function makeRand(seed){
+  let s = (seed>>>0) || 1;
+  return ()=> {
+    s ^= s<<13; s>>>=0; s ^= s>>>17; s ^= s<<5; s>>>=0;
+    return (s>>>0)/4294967296;
+  };
+}
+
+/* ---------- the seam system ---------- */
+const NGAP = 10;
+const NAMES = ['sieve','slip','lintel','wick','sill','ear','mull','vent','keel','lathe'];
+let thresh = [];   // NGAP values, [0] = 0, last = 1 (wrap)
+let gaps = [];     // NGAP widths, sum 1
+let labels = NAMES.slice();
+
+function seedSeams(rand){
+  // nine interior thresholds, jittered but ordered
+  const interior = [];
+  let t = 0.05 + 0.05*rand();
+  for (let i=0;i<NGAP-1;i++){
+    interior.push(t);
+    t += 0.085 + 0.055*rand();
+    t = Math.min(t, 0.94);
+  }
+  thresh = [0, ...interior, 1.0];
+  gaps = [];
+  for (let i=0;i<NGAP;i++) gaps.push(thresh[i+1]-thresh[i]);
+  const s = gaps.reduce((a,b)=>a+b,0);
+  for (let i=0;i<NGAP;i++) gaps[i] /= s;
+}
+
+function gapOf(x){
+  for (let i=NGAP-1;i>=0;i--) if (x >= thresh[i]) return i;
+  return 0;
+}
+
+function stepFor(i){
+  // the ring's own rotation: centred on a half-turn at the mean gap, so
+  // an average seam gives a half-turn and an off-average seam gives a
+  // step that either speeds the orbit up or stalls it in a short cycle
+  return 0.5 + 5.5 * (gaps[i] - 1/NGAP);
+}
+
+/* ---------- state ---------- */
+let S = {
+  t: 0,
+  x: 0,
+  gapIx: 0,
+  traj: [],          // recent x positions
+  gapHistory: [],    // recent gap indices
+  held: false,
+  holdP: 0,
+  holdTarget: 0,
+  stallN: 0,
+  closeN: 0,
+  stalled: false,
+  stallFlash: 0,
+  sealed: [],        // gap indices sealed to walls
+  stepT: 0,
+  stallAnnounce: 0,
+  closedBox: 0
+};
+
+/* ---------- reading the return test ----------
+   A closed orbit is not a period you can name; it is a *concentration*.
+   Twenty consecutive visits that keep landing in four gaps or fewer —
+   and lean harder on one of them than chance allows — is an orbit that
+   has stopped circulating and is now repeating a short list. That is a
+   rational rotation number, and it is the only trap in the piece. */
+function isClosedOrbit(){
+  const g = S.gapHistory;
+  if (g.length < 20) return false;
+  const tail = g.slice(-20);
+  const count = Object.create(null);
+  let max = 0;
+  for (const v of tail){
+    count[v] = (count[v]||0) + 1;
+    if (count[v] > max) max = count[v];
+  }
+  const distinct = Object.keys(count).length;
+  return distinct <= 4 && max >= 7;
+}
+
+/* ---------- prose ---------- */
+const PROSE = [
+  "A seam in a floor is a clock. It counts how much of its own width you may keep, and the answer is never a whole.",
+  "Every gap pays you its own width, and the next gap is where the rest of it goes.",
+  "Hold the seam and it narrows toward a pattern you can repeat. Let it go and the widths are irrational again, and you are merely lost.",
+  "The map does not remember the last step, only the seam it landed in. That is what makes a threshold a machine.",
+  "A rational width is a trap that looks like an agreement: three gaps, back and forth, forever, and no seam ever widens.",
+  "The orbit is not trying to escape. It is trying to be closed, and closure is the one thing that is not a passage.",
+  "You cannot choose the next seam. You can only choose how wide this one is before you leave it.",
+  "Ten thresholds, one ring, and one hand on the measured one. The arithmetic does the rest, and the arithmetic is patient.",
+  "What you keep is distance. What you lose is the seam itself, gone as you pass.",
+  "A knothole is not a hole in the wood. It is the wood's own record of a place where a branch was going to go."
+];
+let proseIx = 0, proseT = 0;
+function pumpProse(dt){
+  proseT += dt;
+  if (proseT > 9.5){
+    proseT = 0;
+    const el = document.getElementById('prose');
+    el.classList.add('flick');
+    setTimeout(()=>{
+      proseIx = (proseIx+1) % PROSE.length;
+      el.textContent = PROSE[proseIx];
+      el.classList.remove('flick');
+    }, 260);
+  }
+}
+
+/* ---------- one step of the map ---------- */
+function stepMap(){
+  S.gapIx = gapOf(S.x);
+  const step = stepFor(S.gapIx);
+  S.x = (S.x + step) % 1;
+  S.traj.push(S.x);
+  if (S.traj.length > 120) S.traj.shift();
+  const ni = gapOf(S.x);
+  S.gapHistory.push(ni);
+  if (S.gapHistory.length > 60) S.gapHistory.shift();
+
+  if (isClosedOrbit() && !S.stalled){
+    S.stalled = true;
+    S.stallN++;
+    S.stallFlash = 1.0;
+    flashBanner('orbit closed — a rational width');
+  }
+  if (!isClosedOrbit() && S.stalled) S.stalled = false;
+}
+
+/* ---------- hold: narrow the seam until it seals ---------- */
+function holdSeam(dt){
+  if (!S.held) return;
+  const i = gapOf(S.x);
+  const before = gaps[i];
+  if (before <= 0.029) return;
+  gaps[i] = Math.max(0.025, before * (1 - 0.55*dt));
+  // normalise the rest to keep the ring summing to 1
+  const excess = before - gaps[i];
+  let others = 0;
+  for (let k=0;k<NGAP;k++) if (k!==i) others += gaps[k];
+  if (others > 0){
+    for (let k=0;k<NGAP;k++) if (k!==i) gaps[k] += excess * (gaps[k]/others);
+  }
+  if (gaps[i] <= 0.026 && !S.sealed.includes(i)){
+    S.sealed.push(i);
+    S.closeN++;
+    flashBanner('the seam sealed to a wall');
+  }
+}
+
+let bannerT = null;
+function flashBanner(text){
+  const el = document.getElementById('stalls');
+  el.firstElementChild.innerHTML = text;
+  el.classList.add('on');
+  clearTimeout(bannerT);
+  bannerT = setTimeout(()=>el.classList.remove('on'), 900);
+}
+
+/* ---------- pointer / keys ---------- */
+const pointers = new Map();
+function ringGeom(){
+  const cx = W*0.5, cy = H*0.58;
+  const R = Math.min(W*0.33, H*0.33);
+  return {cx, cy, R};
+}
+function unitToAngle(u){ return u*Math.PI*2 - Math.PI/2; }
+function pointerToUnit(px,py){
+  const {cx,cy,R} = ringGeom();
+  let a = Math.atan2(py-cy, px-cx);
+  a = (a + Math.PI*2) % (Math.PI*2);
+  return a/(Math.PI*2);
+}
+function wire(){
+  cv.addEventListener('pointerdown', e=>{
+    pointers.set(e.pointerId, pointerToUnit(e.clientX, e.clientY));
+    S.held = true; S.holdTarget = 1;
+    // jump the orbit to where the hand entered — the hand always
+    // takes the seam it is nearest to
+    S.x = pointerToUnit(e.clientX, e.clientY);
+    S.gapIx = gapOf(S.x);
+  });
+  cv.addEventListener('pointermove', e=>{
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, pointerToUnit(e.clientX, e.clientY));
+  });
+  const up = e=>{ pointers.delete(e.pointerId); if (!pointers.size){ S.held=false; S.holdTarget=0; } };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+  window.addEventListener('keydown', e=>{
+    if (e.code==='Space'){ e.preventDefault(); S.held=true; S.holdTarget=1; }
+    if (e.key==='r'||e.key==='R') reseed();
+  });
+  window.addEventListener('keyup', e=>{
+    if (e.code==='Space'){ S.held=false; S.holdTarget=0; }
+  });
+}
+
+/* ---------- reseed ---------- */
+function reseed(){
+  seedSeams(makeRand((Date.now() ^ (Math.random()*0xffffff))>>>0));
+  S.t = 0; S.x = 0; S.gapIx = gapOf(0);
+  S.traj = []; S.gapHistory = [];
+  S.stallN = 0; S.closeN = 0;
+  S.stalled = false; S.stallFlash = 0;
+  S.sealed = [];
+  S.holdP = 0; S.holdTarget = 0; S.held = false;
+  S.stepT = 0;
+}
+
+/* ---------- layout ---------- */
+function resize(){
+  DPR = Math.min(window.devicePixelRatio||1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = W*DPR; cv.height = H*DPR;
+  cv.style.width = W+'px'; cv.style.height = H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+
+/* ---------- drawing ---------- */
+let lastNow = 0;
+function draw(now){
+  if (!lastNow) lastNow = now;
+  const dt = Math.min(0.05, (now-lastNow)/1000);
+  lastNow = now;
+
+  S.t += dt;
+  S.holdP += (S.holdTarget - S.holdP) * 0.10;
+
+  holdSeam(dt);
+
+  // the map steps on its own clock; holding makes it step slower
+  S.stepT += dt;
+  const interval = 0.70 - 0.30*S.holdP;
+  if (S.stepT >= interval){
+    S.stepT = 0;
+    stepMap();
+  }
+
+  pumpProse(dt);
+  if (S.stallFlash > 0) S.stallFlash = Math.max(0, S.stallFlash - dt*1.4);
+
+  // ---------- paint ----------
+  ctx.clearRect(0,0,W,H);
+
+  // dust
+  for (let i=0;i<64;i++){
+    const px = (i*97.13 + now*0.00004*(1+i%5)) % W;
+    const py = (i*53.71 + now*0.00003*(2+i%3)) % H;
+    ctx.fillStyle = `rgba(168,168,184,${0.02 + 0.05*((i%7)/7)})`;
+    ctx.fillRect(px, py, 1.2, 1.2);
+  }
+
+  const {cx, cy, R} = ringGeom();
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // outer guide
+  ctx.strokeStyle = 'rgba(106,106,122,0.22)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(0,0,R+16,0,Math.PI*2); ctx.stroke();
+
+  // the ten gaps
+  for (let i=0;i<NGAP;i++){
+    const u0 = thresh[i], u1 = thresh[i+1];
+    let a0 = unitToAngle(u0), a1 = unitToAngle(u1);
+    if (a1 < a0) a1 += Math.PI*2;
+    const w = gaps[i];
+    const isCur = i === S.gapIx;
+    const sealed = S.sealed.includes(i);
+    const thick = 3 + w*46;
+
+    ctx.beginPath();
+    ctx.arc(0,0,R,a0,a1);
+    ctx.strokeStyle = sealed
+      ? rgba(C.amber, 0.75)
+      : (isCur ? rgba(C.cyan, 0.85 + 0.15*S.holdP) : rgba(C.smoke, 0.55));
+    ctx.lineWidth = thick;
+    ctx.lineCap = 'butt';
+    ctx.stroke();
+
+    // inner hairline
+    ctx.beginPath();
+    ctx.arc(0,0, R - thick/2 - 6, a0, a1);
+    ctx.strokeStyle = sealed ? rgba(C.amber,0.5)
+      : (isCur ? rgba(C.pink, 0.7) : rgba(C.steel, 0.28));
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // threshold tick at the start of the gap
+    const t0 = Math.cos(a0), s0 = Math.sin(a0);
+    const r1 = R + thick/2 + 7, r2 = R - thick/2 - 7;
+    ctx.beginPath();
+    ctx.moveTo(t0*r2, s0*r2); ctx.lineTo(t0*r1, s0*r1);
+    ctx.strokeStyle = isCur ? rgba(C.cyan,0.9) : rgba(C.steel,0.42);
+    ctx.lineWidth = isCur ? 2 : 1;
+    ctx.stroke();
+
+    // label
+    const am = (a0+a1)/2;
+    const lx = Math.cos(am)*(R + thick/2 + 18);
+    const ly = Math.sin(am)*(R + thick/2 + 18);
+    ctx.save();
+    ctx.translate(lx,ly);
+    ctx.rotate(am + Math.PI/2);
+    ctx.font = '9px "SF Mono", Menlo, monospace';
+    ctx.fillStyle = isCur ? rgba(C.pale,0.85) : 'rgba(106,106,122,0.5)';
+    ctx.textAlign = 'center';
+    ctx.fillText(labels[i], 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // trail — the comet of recent positions
+  const len = S.traj.length;
+  for (let i=0;i<len;i++){
+    const u = S.traj[i];
+    const a = unitToAngle(u);
+    const age = (len - i)/len;
+    const alpha = Math.pow(1-age, 2.2) * 0.9;
+    const rr = R + Math.sin(now*0.002 + i*0.4)*1.2 + 22;
+    const px = cx + Math.cos(a)*rr;
+    const py = cy + Math.sin(a)*rr;
+    ctx.fillStyle = rgba(C.cyan, alpha*0.7);
+    ctx.beginPath(); ctx.arc(px,py, 1.2 + (1-age)*2.4, 0, Math.PI*2); ctx.fill();
+  }
+
+  // live point
+  const aNow = unitToAngle(S.x);
+  const lx = cx + Math.cos(aNow)*(R+22);
+  const ly = cy + Math.sin(aNow)*(R+22);
+  const grad = ctx.createRadialGradient(lx,ly,0, lx,ly, 26);
+  grad.addColorStop(0, rgba(C.pink, 0.85));
+  grad.addColorStop(0.4, rgba(C.pink, 0.25));
+  grad.addColorStop(1, rgba(C.pink, 0));
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.arc(lx,ly,26,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = rgba(C.pink, 1);
+  ctx.beginPath(); ctx.arc(lx,ly,3.4,0,Math.PI*2); ctx.fill();
+
+  // stall flash ring
+  if (S.stallFlash > 0.01){
+    ctx.strokeStyle = rgba(C.amber, S.stallFlash*0.8);
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx,cy,R+30,0,Math.PI*2); ctx.stroke();
+  }
+
+  // ---------- HUD ----------
+  document.getElementById('rho').textContent = gaps[S.gapIx].toFixed(4);
+  document.getElementById('stallN').textContent = S.stallN;
+  document.getElementById('closeN').textContent = S.closeN;
+  document.getElementById('ratio').textContent = S.stalled ? 'closed' : 'circulating';
+  document.getElementById('barFill').style.width = (S.holdP*100)+'%';
+  document.getElementById('curSeam').textContent = labels[S.gapIx] + ' ' + gaps[S.gapIx].toFixed(3);
+
+  const p = pointers.size ? [...pointers.values()][0] : null;
+  document.getElementById('cursorRead').innerHTML = p !== null
+    ? `pointer <b>x ${p.toFixed(3)}</b>`
+    : 'pointer <b>—</b>';
+
+  requestAnimationFrame(draw);
+}
+
+/* ---------- main ---------- */
+function init(){
+  resize();
+  seedSeams(makeRand(0x9e3779b9 ^ (Date.now()>>>0)));
+  wire();
+  window.addEventListener('resize', resize);
+  requestAnimationFrame(draw);
+}
+init();
+</script>
+</body>
+</html>
