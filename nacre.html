@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Nacre — a threshold held by touch</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:100%;height:100%;overflow:hidden;background:#0f0c10}
+  body{
+    font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    color:#2a232b;
+    -webkit-font-smoothing:antialiased;
+    cursor:crosshair;
+    touch-action:none;
+  }
+  #shell{position:fixed;inset:0;overflow:hidden}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  /* the shaft of stale breath, a hole punched in the page */
+  #shaft{
+    position:absolute;left:63%;top:64%;width:min(26vmin,220px);height:min(26vmin,220px);
+    transform:translate(-50%,-50%);
+    border-radius:50%;
+    background:radial-gradient(circle at 42% 38%, #fffdf8 0%, #f6efe2 18%, #d9cfc2 44%, #8d7f79 68%, #4a3d40 86%, #2b2026 100%);
+    box-shadow:0 0 0 1px rgba(58,44,52,.5), inset 0 0 40px rgba(15,12,16,.85);
+    opacity:.94;
+    filter:saturate(.8);
+  }
+  #shaft::after{
+    content:"";position:absolute;inset:0;border-radius:50%;
+    background:
+      radial-gradient(circle at 62% 70%, rgba(15,12,16,.8) 0%, rgba(15,12,16,0) 46%),
+      radial-gradient(circle at 30% 66%, rgba(15,12,16,.55) 0%, rgba(15,12,16,0) 40%);
+    mix-blend-mode:multiply;
+  }
+  #lid{
+    position:absolute;inset:0;
+    background:
+      radial-gradient(circle at 63% 64%, rgba(15,12,16,0) 0%, rgba(15,12,16,0) min(26vmin,220px), rgba(15,12,16,.86) calc(min(26vmin,220px) + 2px), #0f0c10 calc(min(26vmin,220px) + 26px), #0f0c10 100%);
+    pointer-events:none;
+  }
+  #prose{
+    position:absolute;left:50%;bottom:11%;transform:translateX(-50%);
+    max-width:min(62ch,84vw);text-align:center;
+    font-size:clamp(11px,1.5vw,15px);line-height:1.65;
+    letter-spacing:.012em;color:#2a232b;
+    opacity:0;transition:opacity .9s ease;
+    pointer-events:none;
+    text-shadow:0 1px 0 rgba(255,255,255,.55);
+  }
+  #prose.on{opacity:1}
+  #prose em{font-style:italic;color:#1b151b}
+  .chrome{
+    position:absolute;font-size:10px;letter-spacing:.16em;text-transform:uppercase;
+    color:#5d4c58;pointer-events:none;
+  }
+  #tl{top:22px;left:24px}
+  #tl b{display:block;font-size:19px;letter-spacing:.42em;font-weight:400;color:#211a21;margin-bottom:5px}
+  #tr{top:22px;right:24px;text-align:right;line-height:1.8}
+  #bl{bottom:22px;left:24px;line-height:1.8}
+  #br{bottom:22px;right:24px;text-align:right;line-height:1.8}
+  .val{color:#2d2430;letter-spacing:.06em}
+  #scale{
+    position:absolute;left:24px;top:50%;transform:translateY(-50%);
+    height:34vh;width:1px;background:rgba(93,76,88,.4);
+  }
+  #scale i{position:absolute;left:-4px;width:9px;height:1px;background:rgba(93,76,88,.55)}
+  #scale u{position:absolute;left:12px;font-size:8px;letter-spacing:.14em;color:#6b5a63;text-decoration:none;transform:translateY(-50%)}
+  #mark{
+    position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;
+    border-radius:50%;border:1px solid rgba(70,54,66,.45);
+    transform:translate(-50%,-50%);
+    opacity:0;transition:opacity .25s ease;
+  }
+  #hint{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    font-size:10px;letter-spacing:.3em;text-transform:uppercase;color:#5d4c58;
+    opacity:.0;transition:opacity 1.4s ease .6s;pointer-events:none;white-space:nowrap;
+  }
+  #hint.on{opacity:.75}
+</style>
+</head>
+<body>
+<div id="shell">
+  <canvas id="c"></canvas>
+  <div id="lid"></div>
+  <div id="shaft"></div>
+  <div id="mark"></div>
+  <div id="scale">
+    <i style="top:0"></i><u style="top:0">0·1</u>
+    <i style="top:50%"></i><u style="top:50%">0·5</u>
+    <i style="top:100%"></i><u style="top:100%">1·0</u>
+  </div>
+  <div class="chrome" id="tl"><b>NACRE</b>a threshold held by touch</div>
+  <div class="chrome" id="tr">scale <span class="val" id="v-scale">—</span><br>course <span class="val" id="v-course">—</span></div>
+  <div class="chrome" id="bl">iridescence <span class="val" id="v-iri">0.000</span><br>held <span class="val" id="v-held">0</span> · let go <span class="val" id="v-lost">0</span></div>
+  <div class="chrome" id="br">depth <span class="val" id="v-depth">0</span><br>light <span class="val" id="v-light">0</span></div>
+  <div id="prose"></div>
+  <div id="hint">press and hold to draw a film</div>
+</div>
+<script>
+(() => {
+  "use strict";
+
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  const LID = document.getElementById('lid');
+  const SHAFT = document.getElementById('shaft');
+  const PROSE = document.getElementById('prose');
+  const HINT = document.getElementById('hint');
+  const MRK = document.getElementById('mark');
+
+  let W = 0, H = 0, DPR = 1;
+  let seed = 0x9e3779b9;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.floor(window.innerWidth * DPR);
+    H = Math.floor(window.innerHeight * DPR);
+    cv.width = W; cv.height = H;
+    ctx.setTransform(1,0,0,1,0,0);
+    layoutPits();
+  }
+
+  // ---------------------------------------------------------------
+  // the film's dimensions: 124 frets x 88 teeth
+  // ---------------------------------------------------------------
+  const NW = 124, NH = 88;
+  let FW = 0, FH = 0;          // fret width, tooth height in device px
+  let pit = null;              // Int16Array: the column a tooth is filed down to
+  let layerB = new Float32Array(NW);
+  let layerP = new Float32Array(NW);
+  let layerD = new Float32Array(NW);
+
+  // geometry cache
+  let toothX = null, rowY = null;
+  let geomDirty = true;
+
+  const PIVOT_ROW = NH - 1;     // bottom edge of the film
+
+  function layoutPits() {
+    // the film is a square of the frame's short side, so frets stay square
+    FW = Math.max(3, Math.min(W, H) / NW);
+    FH = FW;
+    AF = FW * NW;
+    AH = FH * NH;
+    FTOP = (H - AH) * 0.5;
+    if (!pit) pit = new Int16Array(NW * NH);
+    toothX = new Float32Array(NW + 1);
+    for (let i = 0; i <= NW; i++) toothX[i] = i * FW;
+    rowY = new Float32Array(NH + 1);
+    for (let j = 0; j <= NH; j++) rowY[j] = PIVOT_ROW - j;  // row index from bottom
+    geomDirty = true;
+  }
+
+  // ---------------------------------------------------------------
+  // low-discrepancy strata: a stepped chord, not a smooth ramp
+  // ---------------------------------------------------------------
+  function makePit() {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    for (let x = 0; x < NW; x++) {
+      for (let j = 0; j < NH; j++) {
+        // depth in "steps": higher near the edges, shallower at the mid;  j is from bottom
+        const t = j / (NH - 1);
+        // three independent staircases whose phases advance by the golden ratio
+        const a = Math.floor(((x * 0.61803398875 + seed * 0.00011) % 1) * 7) / 7;
+        const b = Math.floor((((x + 31) * 0.7548776662 + seed * 0.00017) % 1) * 5) / 5;
+        const c = Math.floor((((x * 7 + 13) * 0.5698402910 + seed * 0.00023) % 1) * 9) / 9;
+        const step = (a * 0.55 + b * 0.28 + c * 0.17);
+        // the pile: a rounded dovetail profile, deeper at the lip, shallow at the crown
+        const prof = Math.pow(1 - t, 0.62) * (0.55 + 0.45 * Math.abs(Math.sin((x / NW) * Math.PI * 3.0 + 1.1 + seed * 0.00007)));
+        pit[x * NH + j] = Math.floor(prof * step * 26);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // the nacre palette, in the hand's own order
+  // ---------------------------------------------------------------
+  const STOPS = [
+    [0x6f, 0x7f, 0x8b],  // scale-ish blue-grey
+    [0x9a, 0xb0, 0xa3],  // viridian
+    [0xb0, 0x9f, 0xa9],  // faded coral
+    [0xd8, 0xc8, 0xb6],  // sand
+    [0xe6, 0xdc, 0xc2],  // bone
+    [0xf3, 0xec, 0xdf]   // light
+  ];
+
+  function nacreLight(t, x, j) {
+    // t in 0..1 = how much light this tooth catches (from the shaft)
+    const hueShift = 0.12 * Math.sin((x / NW) * 2.4 + (j / NH) * 1.7);
+    const v = Math.max(0, Math.min(1, t + hueShift * 0.35));
+    const f = v * (STOPS.length - 1);
+    const i0 = Math.min(STOPS.length - 2, Math.floor(f));
+    const fr = f - i0;
+    const a = STOPS[i0], b = STOPS[i0 + 1];
+    return [
+      Math.round(a[0] + (b[0] - a[0]) * fr),
+      Math.round(a[1] + (b[1] - a[1]) * fr),
+      Math.round(a[2] + (b[2] - a[2]) * fr)
+    ];
+  }
+
+  // ---------------------------------------------------------------
+  // the instrument
+  // ---------------------------------------------------------------
+  let AF = 0.45 * W;            // film authored width
+  let AH = 0.62 * H;
+  let FTOP = (H - AH) * 0.5;
+
+  // pointer
+  const ptr = { x: 0.5, y: 0.5, px: 0.5, py: 0.5, vx: 0, vy: 0, down: false, space: false };
+  let holdT = 0;                // seconds in the current hold at one place
+  let holdX = 0.5, holdY = 0.5;
+  let pressure = 0;             // 0..1, ramps up while held, decays when released
+  let warmth = 0;               // 0..1 rise-time pressure per fret
+
+  // breath / tempo
+  const BREATH = 7.4;           // seconds per full breath
+  let breathPhase = 0;          // 0..1, 1 = fullest
+  let breath = 0.5;
+
+  // the film's held notes: one per fret, 0..1 glassiness
+  const held = new Float32Array(NW);
+  let frameDt = 0;
+
+  // trail
+  const trail = [];             // recent (x,y,life)
+  let trailAcc = 0;
+
+  // prose scheduling
+  let lastProse = -99, proseIx = 0, proseTimer = 0;
+  const PROSE_LINES = [
+    "You are holding a surface that was never a surface.",
+    "Press hard enough and the dark forgets which side it was on.",
+    "Nacre is a doorway worn open by weather.",
+    "The film does not resist you; it only grows slower than you hope.",
+    "Every scale here is a phrase that closed before it opened.",
+    "The light you leave behind is the light it decides to keep.",
+    "Hold until the seams become a language.",
+    "A nacre is the calmest sentence in the mineral world.",
+    "What you see is the breathing, not the brick.",
+    "The last thing is always the same: light. pressed. twice."
+  ];
+
+  // stats
+  let nHeld = 0, nLost = 0;
+
+  // the lattice we draw in: frets from bottom, pivoting
+  function shaftRadius(breathV) {
+    return Math.min(W, H) * (0.070 + 0.095 * breathV);
+  }
+
+  // ---------------------------------------------------------------
+  // the light: the shaft is a small hole in the world
+  // ---------------------------------------------------------------
+  function shaftCenter() {
+    // slow drift so the room is never still
+    const t = performance.now() / 1000;
+    return {
+      x: 0.63 * W + Math.sin(t * 0.11) * W * 0.035,
+      y: 0.64 * H + Math.cos(t * 0.083) * H * 0.04
+    };
+  }
+
+  function refreshLayers(breathV) {
+    const sc = shaftCenter();
+    const R = shaftRadius(breathV);
+    for (let x = 0; x < NW; x++) {
+      // the film's column, in the film's own tilted space
+      const gx = (x + 0.5) * FW - W * 0.5;
+      let best = 0, bestJ = 0;
+      for (let j = 0; j < NH; j++) {
+        const gy = ((NH - 1 - j) * FH) - AH * 0.5;
+        const rx = gx * tiltCa - gy * tiltSa + W * 0.5;
+        const ry = gx * tiltSa + gy * tiltCa + FTOP + AH * 0.5;
+        const dx = rx - sc.x, dy = ry - sc.y;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        // a light with a hard-ish core and a long soft fall-off, plus
+        // a narrow annulus where the shell's lip catches and throws colour
+        const core = Math.max(0, 1 - d / (R * 1.9));
+        const ann = Math.exp(-Math.pow((d - R * 1.05) / (R * 0.42), 2));
+        const v = Math.min(1, core * core * 0.55 + ann * 0.85);
+        if (v > best) { best = v; bestJ = j; }
+      }
+      layerB[x] = best;                // brightness across the column
+      layerP[x] = bestJ;               // the freshest tooth in the column
+      layerD[x] = best * best * best;  // the depth of light
+    }
+    geomDirty = true;
+  }
+
+  // ---------------------------------------------------------------
+  // background: the dark side of the film, a faint warm grain
+  // ---------------------------------------------------------------
+  let bgPlate = null, bgCtx = null;
+  function bakeBackground() {
+    bgPlate = document.createElement('canvas');
+    bgPlate.width = Math.max(2, Math.floor(W / 2));
+    bgPlate.height = Math.max(2, Math.floor(H / 2));
+    bgCtx = bgPlate.getContext('2d');
+    const w = bgPlate.width, h = bgPlate.height;
+    // deep page tone with a slow diagonal warmth
+    const g = bgCtx.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#0f0c10');
+    g.addColorStop(0.55, '#171216');
+    g.addColorStop(1, '#0a080c');
+    bgCtx.fillStyle = g;
+    bgCtx.fillRect(0, 0, w, h);
+    // grain
+    const img = bgCtx.getImageData(0, 0, w, h);
+    const d = img.data;
+    let s = 0x2545f491;
+    for (let i = 0; i < d.length; i += 4) {
+      s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
+      const n = ((s >>> 0) % 255) / 255;
+      const v = n * 10;
+      d[i] = Math.min(255, d[i] + v);
+      d[i + 1] = Math.min(255, d[i + 1] + v * 0.86);
+      d[i + 2] = Math.min(255, d[i + 2] + v * 0.78);
+    }
+    bgCtx.putImageData(img, 0, 0);
+  }
+
+  // ---------------------------------------------------------------
+  // the film draw: each tooth is a small parallelogram whose top edge
+  // is filed down by `pit` and whose light comes from the column's
+  // shaft membership. The whole film is tilted by breathing.
+  // ---------------------------------------------------------------
+  let tilt = 0.018, tiltCa = 1, tiltSa = 0;
+  let lastFrame = 0;
+
+  function drawFilm(now) {
+    const t = now / 1000;
+
+    // breath: sine but held a touch longer at the top
+    breathPhase = (t % BREATH) / BREATH;
+    const raw = Math.sin(breathPhase * Math.PI * 2 - Math.PI / 2) * 0.5 + 0.5;
+    breath = Math.pow(raw, 0.8);
+
+    // tilt transforms the light, so it is set before the layers are read
+    tilt = 0.012 + 0.012 * Math.sin(t * 0.17) + 0.02 * Math.sin(t * 0.061 + 1.3);
+    tiltCa = Math.cos(tilt); tiltSa = Math.sin(tilt);
+
+    refreshLayers(breath);
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // background
+    if (bgPlate) ctx.drawImage(bgPlate, 0, 0, W, H);
+    else { ctx.fillStyle = '#0f0c10'; ctx.fillRect(0, 0, W, H); }
+
+    // --- the film, in tilted rows ---
+    const sc = shaftCenter();
+    const R = shaftRadius(breath);
+
+    for (let j = 0; j < NH; j++) {
+      // pivot by j: bottom rows barely move, top rows lean a hair
+      const tab = Math.pow(j / NH, 1.5) * 0.26;
+      const ang = tilt * (1 + tab);
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+
+      for (let x = 0; x < NW; x++) {
+        const d0 = pit[x * NH + j];
+        // tooth top is filed down by the film's breath; shallower where the shaft is
+        const lit = layerB[x];
+        // the tooth: filed down from the top, so the pile reads as a stair
+        const topRow = NH - 1 - Math.max(0, d0);
+        if (j > topRow) continue;  // filed away
+
+        // screen position of the tooth (before tilt)
+        const gx = (x + 0.5) * FW - W * 0.5;
+        const gy = ((NH - 1 - j) * FH) - AH * 0.5;
+        // rotate about center
+        const rx = gx * ca - gy * sa + W * 0.5;
+        const ry = gx * sa + gy * ca + FTOP + AH * 0.5;
+
+        // shade: light from the shaft, plus the lip where the filing stops
+        let lum = lit * 0.92;
+        if (j === topRow) lum = Math.min(1, lum + 0.26);
+        const hh = held[x];
+        if (hh > 0 && lit < 0.55) {
+          // a held fret is 0..44 rows of pearl, brightest at its own crest,
+          // and it only shows where the shaft is not already saying it
+          const span = Math.floor(4 + 44 * hh);
+          if (j >= topRow - span) {
+            const k = 1 - (topRow - j) / span;
+            lum = Math.max(lum, (0.34 + 0.62 * k) * hh);
+          }
+        }
+        if (lum < 0.03) continue;
+        const c = nacreLight(lum, x, j);
+
+        // tooth cell: small parallelogram, a hair of gap so the seams show
+        const w = FW * 1.02, h = FH * 1.02;
+        ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+        ctx.fillRect(rx - w * 0.5, ry - h * 0.5, w, h);
+        // the seam: a dark line on the cell's left and lower edge
+        ctx.fillStyle = 'rgba(15,12,16,0.55)';
+        ctx.fillRect(rx - w * 0.5, ry + h * 0.5 - FH * 0.16, w, FH * 0.16);
+        ctx.fillRect(rx - w * 0.5, ry - h * 0.5, FW * 0.10, h);
+      }
+    }
+
+    // --- the shaft's own light on the page ---
+    const g = ctx.createRadialGradient(sc.x, sc.y, 0, sc.x, sc.y, R * 5.2);
+    g.addColorStop(0, 'rgba(243,236,223,0.30)');
+    g.addColorStop(0.28, 'rgba(216,200,182,0.13)');
+    g.addColorStop(0.6, 'rgba(154,176,163,0.06)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // --- the trail: the ghost of where the hand was, pearlescent ---
+    for (const p of trail) {
+      p.life -= frameDt * 0.35;
+      if (p.life <= 0) continue;
+      const a = p.life * 0.5;
+      const rr = 3 + 22 * (1 - p.life);
+      const tg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rr * DPR);
+      tg.addColorStop(0, `rgba(243,236,223,${a * 0.7})`);
+      tg.addColorStop(0.5, `rgba(176,159,169,${a * 0.35})`);
+      tg.addColorStop(1, 'rgba(176,159,169,0)');
+      ctx.fillStyle = tg;
+      ctx.beginPath(); ctx.arc(p.x, p.y, rr * DPR, 0, Math.PI * 2); ctx.fill();
+    }
+    // prune
+    for (let i = trail.length - 1; i >= 0; i--) if (trail[i].life <= 0) trail.splice(i, 1);
+
+    // --- the finger mark, if held ---
+    if (ptr.down || ptr.space) {
+      const hx = holdX * W, hy = holdY * H;
+      const ringR = (10 + 30 * pressure) * DPR;
+      ctx.strokeStyle = `rgba(243,236,223,${0.15 + 0.25 * pressure})`;
+      ctx.lineWidth = 1.1 * DPR;
+      ctx.beginPath(); ctx.arc(hx, hy, ringR, 0, Math.PI * 2); ctx.stroke();
+
+      // a pearl crescent: the last fifth of the circle, always arriving
+      const a0 = t * 0.9;
+      ctx.strokeStyle = `rgba(216,200,182,${0.3 + 0.45 * pressure})`;
+      ctx.lineWidth = 2.4 * DPR;
+      ctx.beginPath();
+      ctx.arc(hx, hy, ringR * 0.62, a0, a0 + Math.PI * 0.62);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(hx, hy, ringR * 0.62, a0 + Math.PI, a0 + Math.PI * 1.62);
+      ctx.stroke();
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // interaction: hold to press the film, release to let the seam heal
+  // ---------------------------------------------------------------
+  function update(dt, now) {
+    frameDt = dt;
+    const t = now / 1000;
+
+    // pointer velocity
+    const nx = (ptr.x - ptr.px), ny = (ptr.y - ptr.py);
+    ptr.vx = nx / Math.max(dt, 0.001);
+    ptr.vy = ny / Math.max(dt, 0.001);
+    ptr.px = ptr.x; ptr.py = ptr.y;
+
+    const sameAsHeld = Math.abs(ptr.x - holdX) < 0.05 && Math.abs(ptr.y - holdY) < 0.05;
+    const pressing = (ptr.down || ptr.space) && sameAsHeld;
+
+    if (pressing) {
+      holdT += dt;
+      // pressure ramps: the longer you hold, the deeper the film takes the light
+      pressure = Math.min(1, pressure + dt * 0.62);
+      // a moving hand cannot press; it can only smear (warmth spreads, pressure falls)
+      const speed = Math.hypot(ptr.vx, ptr.vy);
+      if (speed > 0.9) pressure = Math.max(0, pressure - dt * 0.5);
+    } else {
+      holdT = 0;
+      pressure = Math.max(0, pressure - dt * 1.15);
+      if (pressure <= 0.001) { holdX = ptr.x; holdY = ptr.y; }
+    }
+
+    // the film's frets: each is a 1-D spring toward its breath value.
+    // A held fret is the one the pointer is over; when you hold it, its
+    // glassiness climbs; when you leave, it decays.
+    const px = colOfScreenX(ptr.x * W);
+
+    for (let x = 0; x < NW; x++) {
+      let target = 0;
+      if (pressing && x === px) {
+        target = 1;
+      }
+      // spring: faster to rise than to fall
+      const rate = target > held[x] ? 2.3 : 0.62;
+      held[x] += (target - held[x]) * Math.min(1, dt * rate);
+      if (held[x] < 0.001) held[x] = 0;
+    }
+
+    // count a held phrase when a fret passes the threshold
+    // (done in the input handlers to avoid over-counting)
+
+    // trail: only while moving
+    trailAcc += dt;
+    if (trailAcc > 0.05 && Math.hypot(ptr.vx, ptr.vy) > 0.25) {
+      trailAcc = 0;
+      trail.push({ x: ptr.x * W, y: ptr.y * H, life: 1 });
+      if (trail.length > 90) trail.shift();
+    }
+
+    // --- prose: quiet until the room has something to say ---
+    // It speaks when the hand has been resting on the film long enough.
+    const anyHeld = held.reduce((a, b) => a + b, 0);
+    if (pressure > 0.55 && t - lastProse > 4.4) {
+      lastProse = t;
+      proseIx = (proseIx + 1 + Math.floor(Math.abs(Math.sin(t * 0.31)) * 3)) % PROSE_LINES.length;
+      PROSE.textContent = PROSE_LINES[proseIx];
+      PROSE.classList.add('on');
+      proseTimer = 5.6;
+    }
+    if (proseTimer > 0) {
+      proseTimer -= dt;
+      if (proseTimer <= 0) PROSE.classList.remove('on');
+    }
+
+    // --- chrome ---
+    const sc = shaftCenter();
+    const iri = Math.min(1, held.reduce((a, b) => a + b, 0) * 0.11 + pressure * 0.22);
+    elScale.textContent = (1 + 0.42 * breath).toFixed(2) + ' mm';
+    elCourse.textContent = String(Math.round(6 + 11 * breath)).padStart(2, '0');
+    elIri.textContent = iri.toFixed(3);
+    elHeld.textContent = String(nHeld);
+    elLost.textContent = String(nLost);
+    elDepth.textContent = String(Math.round(pressure * 100));
+    elLight.textContent = String(Math.round((breath * 0.6 + pressure * 0.4) * 100));
+
+    // --- DOM: the lid + the shaft hole follow the light ---
+    const R = shaftRadius(breath);
+    LID.style.background =
+      `radial-gradient(circle at ${(sc.x / W * 100).toFixed(2)}% ${(sc.y / H * 100).toFixed(2)}%,` +
+      ` rgba(15,12,16,0) 0%, rgba(15,12,16,0) ${(R / Math.min(W, H) * 100).toFixed(2)}%,` +
+      ` rgba(15,12,16,.86) ${((R + 10 * DPR) / Math.min(W, H) * 100).toFixed(2)}%,` +
+      ` #0f0c10 ${((R + 34 * DPR) / Math.min(W, H) * 100).toFixed(2)}%, #0f0c10 100%)`;
+    SHAFT.style.left = (sc.x / W * 100).toFixed(2) + '%';
+    SHAFT.style.top = (sc.y / H * 100).toFixed(2) + '%';
+    const sd = (R / Math.min(W, H)) * 2 * 100;
+    SHAFT.style.width = sd + 'vmin';
+    SHAFT.style.height = sd + 'vmin';
+    MRK.style.left = (ptr.x * 100) + '%';
+    MRK.style.top = (ptr.y * 100) + '%';
+    MRK.style.width = MRK.style.height = (18 + 30 * pressure) + 'px';
+    MRK.style.opacity = pressing ? '0.75' : (pressure > 0.05 ? '0.4' : '0');
+  }
+
+  // ---------------------------------------------------------------
+  // the loop
+  // ---------------------------------------------------------------
+  let running = true;
+  let last = performance.now();
+
+  function frame(now) {
+    if (!running) return;
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    update(dt, now);
+    drawFilm(now);
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------------------------------------------------------
+  // input
+  // ---------------------------------------------------------------
+  const elScale = document.getElementById('v-scale');
+  const elCourse = document.getElementById('v-course');
+  const elIri = document.getElementById('v-iri');
+  const elHeld = document.getElementById('v-held');
+  const elLost = document.getElementById('v-lost');
+  const elDepth = document.getElementById('v-depth');
+  const elLight = document.getElementById('v-light');
+
+  function pointerMove(e) {
+    const r = cv.getBoundingClientRect();
+    ptr.x = (e.clientX - r.left) / r.width;
+    ptr.y = (e.clientY - r.top) / r.height;
+  }
+
+  // the film's own column, in the un-tilted space the light is laid in
+  function colOfScreenX(sx) {
+    // invert the small rotation about the film's centre
+    const gx = sx - W * 0.5;
+    const gy = (shaftCenter().y - (FTOP + AH * 0.5)) * 0.0;
+    const rx = gx * tiltCa - gy * tiltSa;
+    return Math.max(0, Math.min(NW - 1, Math.floor((rx + W * 0.5) / FW)));
+  }
+
+  function pointerDown(e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    pointerMove(e);
+    holdX = ptr.x; holdY = ptr.y;
+    ptr.px = ptr.x; ptr.py = ptr.y;
+    ptr.down = true;
+    HINT.classList.remove('on');
+    if (ptr.space) return;
+  }
+
+  function pointerUp(e) {
+    if (!ptr.down && !ptr.space) return;
+    // losing a phrase: if the fret never reached glass, it is a let-go
+    const x = colOfScreenX(holdX * W);
+    if (held[x] > 0.92) { nHeld++; }
+    else if (held[x] > 0.05) { nLost++; }    ptr.down = false;
+  }
+
+  cv.addEventListener('pointerdown', pointerDown, { passive: true });
+  window.addEventListener('pointermove', (e) => {
+    // In a hold, the press is anchored: the hand may drift inside 5% of the
+    // frame and the film will still take it, exactly as a warm thumb does.
+    if (ptr.down) {
+      const r = cv.getBoundingClientRect();
+      const mx = (e.clientX - r.left) / r.width, my = (e.clientY - r.top) / r.height;
+      if (Math.abs(mx - holdX) > 0.05 || Math.abs(my - holdY) > 0.05) {
+        holdX = mx; holdY = my;
+      }
+      ptr.px = ptr.x; ptr.py = ptr.y;
+      return;
+    }
+    pointerMove(e);
+  }, { passive: true });
+  window.addEventListener('pointerup', pointerUp, { passive: true });
+  window.addEventListener('pointercancel', pointerUp, { passive: true });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!ptr.space) {
+        holdX = ptr.x; holdY = ptr.y;
+        ptr.px = ptr.x; ptr.py = ptr.y;
+        ptr.space = true;
+        HINT.classList.remove('on');
+      }
+    }
+    if (e.key === 'r' || e.key === 'R') {
+      makePit();
+      // also re-seed the film's held notes
+      held.fill(0);
+      nHeld = 0; nLost = 0;
+      pressure = 0;
+      PROSE.classList.remove('on');
+    }
+    if (e.key === 'n' || e.key === 'N') {
+      makePit();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space') {
+      const x = colOfScreenX(holdX * W);
+      if (held[x] > 0.92) nHeld++;
+      else if (held[x] > 0.05) nLost++;
+      ptr.space = false;
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    resize();
+    bakeBackground();
+  });
+
+  // ---------------------------------------------------------------
+  // boot
+  // ---------------------------------------------------------------
+  resize();
+  makePit();
+  bakeBackground();
+  ptr.x = 0.5; ptr.y = 0.5; ptr.px = 0.5; ptr.py = 0.5;
+  holdX = 0.5; holdY = 0.5;
+  setTimeout(() => HINT.classList.add('on'), 1600);
+  setTimeout(() => HINT.classList.remove('on'), 7600);
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
