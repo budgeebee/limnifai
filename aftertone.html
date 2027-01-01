@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aftertone</title>
+<style>
+  :root{
+    --void:#080304; --deep:#14070a; --copper:#3a1a16; --bronze:#7a4a2c;
+    --ember:#c2603a; --gold:#f0b25c; --amber:#f6d68a; --cream:#fdf3d8;
+    --rust:#8a2f24; --ash:#b98a5a;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;background:var(--void);overflow:hidden}
+  body{
+    font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    color:var(--amber);
+    -webkit-font-smoothing:antialiased;
+    cursor:crosshair;
+    touch-action:none;
+  }
+  canvas#cv{position:fixed;inset:0;display:block;width:100%;height:100%;z-index:1}
+
+  .chrome{position:fixed;pointer-events:none;z-index:6;font-size:10px;
+    letter-spacing:.15em;text-transform:uppercase;line-height:1.75}
+  .tl{top:22px;left:26px}
+  .tr{top:22px;right:26px;text-align:right}
+  .bl{bottom:22px;left:26px}
+  .br{bottom:22px;right:26px;text-align:right}
+
+  #title{font-size:19px;letter-spacing:.40em;color:var(--cream);text-transform:none;
+    font-family:ui-serif,Georgia,"Times New Roman",serif;font-style:italic;
+    text-shadow:0 0 26px rgba(240,178,92,.36)}
+  #sub{color:var(--bronze);margin-top:7px;font-size:9.5px}
+
+  .row{color:rgba(246,214,138,.30);font-size:9.5px}
+  .row b{color:var(--amber);font-weight:500;letter-spacing:.1em}
+  .row i{font-style:normal;color:rgba(194,96,58,.7)}
+
+  #gaugeWrap{position:fixed;left:26px;bottom:76px;z-index:6;pointer-events:none}
+  #gauge{display:block}
+  #readout{position:fixed;left:26px;bottom:54px;z-index:6;font-size:9.5px;
+    letter-spacing:.16em;color:var(--ember);text-transform:uppercase;pointer-events:none}
+
+  #say{position:fixed;left:50%;bottom:15%;transform:translateX(-50%);
+    width:min(620px,72vw);text-align:center;z-index:7;pointer-events:none;
+    font-family:ui-serif,Georgia,"Times New Roman",serif;font-style:italic;
+    font-size:clamp(13px,1.45vw,18px);line-height:1.62;letter-spacing:.012em;
+    color:rgba(253,243,216,.86);transition:opacity 1.6s ease;opacity:0;
+    text-shadow:0 0 20px rgba(8,3,4,.96),0 0 44px rgba(8,3,4,.9)}
+
+  #hint{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:6;
+    font-size:9px;letter-spacing:.22em;text-transform:uppercase;
+    color:rgba(122,74,44,.9);pointer-events:none;transition:opacity 3s ease}
+  .hair{position:fixed;left:0;right:0;height:1px;z-index:5;pointer-events:none;
+    background:rgba(240,178,92,.06)}
+  #hTop{top:0} #hBot{bottom:0}
+  #rail{position:fixed;top:0;bottom:0;right:0;width:1px;z-index:5;pointer-events:none;
+    background:rgba(240,178,92,.07)}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="chrome tl">
+  <div id="title">Aftertone</div>
+  <div id="sub">a bell-foundry record</div>
+</div>
+
+<div class="chrome tr">
+  <div class="row">press <b id="cPress">0.00</b></div>
+  <div class="row">ring <b id="cRing">0.00</b></div>
+  <div class="row">tone <b id="cTone">—</b></div>
+  <div class="row">strikes <b id="cStrike">0</b></div>
+  <div class="row">kept <b id="cKept">0</b></div>
+</div>
+
+<div class="chrome bl">
+  <div class="row"><i>tonal width</i> <b id="cWidth">0.00</b></div>
+</div>
+
+<div class="chrome br">
+  <div class="row" id="clock">00:00</div>
+</div>
+
+<div id="gaugeWrap"><canvas id="gauge" width="152" height="12"></canvas></div>
+<div id="readout">press to strike</div>
+<div id="say"></div>
+<div id="hint">press &nbsp;·&nbsp; drag to find the tone &nbsp;·&nbsp; r</div>
+
+<div class="hair" id="hTop"></div>
+<div class="hair" id="hBot"></div>
+<div id="rail"></div>
+
+<script>
+(function(){
+"use strict";
+
+/* =====================================================================
+   AFTERTONE
+   
+   The instrument is a bell-foundry's spectrogram. Vertical is pitch:
+   the hum at the bottom, the prime, the tierce above it, the nominal
+   an octave up, the inharmonic crowd above that. Horizontal is the
+   past: the record scrolls left and is never rewritten.
+   
+   The live column at the right edge is the bell's instant. Everything
+   to its left is the aftertone of slices already released — a composite
+   that every strike writes into, and that decays on its own slow clock.
+   
+   One verb: press. The tone you press AT is the tone you strike, and
+   the width of the stripe you leave depends on how much pressure you
+   put into the bell before you let go. You never get to choose after
+   the bell has already rung.
+   ===================================================================== */
+
+const cv   = document.getElementById('cv');
+const ctx  = cv.getContext('2d', {alpha:false});
+const gcv  = document.getElementById('gauge');
+const gctx = gcv.getContext('2d');
+
+let W=0, H=0, DPR=1;
+
+/* ---- geometry ---------------------------------------------------- */
+const TOP   = 0.085;
+const BOT   = 0.975;
+const NCOL  = 1400;      // horizontal history columns
+const ALPHA = 0.99820;   // per-frame decay of the composite (compounded per second, ~0.90 at 60fps)
+const MAX_HOLD = 2.6;    // seconds of pressure that means "as hard as it gets"
+
+/* ---- the bell's spectrum ----------------------------------------- */
+let PARTIALS = [];
+let peaks    = [];       // [{ratio, row, weight, role}] sorted by row, for the tone probe
+let ROWW     = 1.0;      // (CN-1) — the row space
+
+function buildPartials(){
+  PARTIALS = [];
+  const spec = [
+    // ratio,  weight,  decay(s), beatHz, role
+    [0.500, 0.70, 11.4, 0.07, 'hum'],
+    [1.000, 1.00,  7.8, 0.11, 'prime'],
+    [1.189, 0.88,  6.2, 0.13, 'tierce'],
+    [1.498, 0.56,  4.9, 0.09, 'quint'],
+    [2.000, 0.94,  5.3, 0.15, 'nominal'],
+    [2.514, 0.44,  3.5, 0.21, 'deciem'],
+    [2.996, 0.40,  3.0, 0.19, 'undeciem'],
+    [3.482, 0.36,  2.6, 0.23, 'duodeciem'],
+    [4.070, 0.31,  2.2, 0.27, 'quartz'],
+    [4.510, 0.27,  1.9, 0.29, 'ninth'],
+    [5.420, 0.23,  1.5, 0.33, 'sext'],
+    [6.330, 0.19,  1.2, 0.37, 'sep'],
+    [7.740, 0.16,  0.96,0.41, 'oct'],
+    [9.110, 0.13,  0.74,0.47, 'oct-ninth'],
+    [10.86, 0.10,  0.56,0.53, 'tenth'],
+    [12.44, 0.08,  0.43,0.59, 'top']
+  ];
+  for(const [ratio, weight, decay, beat, role] of spec){
+    PARTIALS.push({
+      ratio, weight, decay, beat, role,
+      phase: Math.random()*Math.PI*2,
+      jitter: (Math.random()-0.5)*0.010
+    });
+  }
+  // stray high partials — the metal's own grain, quiet and inharmonic
+  for(let i=0;i<14;i++){
+    PARTIALS.push({
+      ratio: 13.2 + Math.random()*9.2,
+      weight: 0.026 + Math.random()*0.030,
+      decay: 0.16 + Math.random()*0.30,
+      beat: 0.6 + Math.random()*0.9,
+      phase: Math.random()*Math.PI*2,
+      jitter: 0,
+      role: 'grain'
+    });
+  }
+}
+
+/* ---- pitch → row: a mild log curve so the low partials get room --- */
+function rowOf(ratio){
+  const t = Math.log2(Math.max(0.40, ratio)/0.40) / Math.log2(24.0/0.40);
+  const c = t<0?0:t>1?1:t;
+  return Math.floor(c*(ROWW));
+}
+
+function buildPeaks(){
+  peaks = [];
+  for(const P of PARTIALS){
+    if(P.role === 'grain') continue;
+    peaks.push({ ratio:P.ratio, row: rowOf(P.ratio), weight:P.weight, role:P.role });
+  }
+  peaks.sort((a,b)=>a.row-b.row);
+}
+
+/* ---- buffers ------------------------------------------------------ */
+let CN = 0;                    // composite rows
+let comp = null;               // Float32Array(CN*NCOL) — heat, row-major
+let live = null;               // Float32Array(CN) — this frame's column
+let liveTone = null;           // Float32Array(CN) — where the pointer's tone sits
+
+function alloc(){
+  CN = Math.max(140, Math.min(300, Math.floor(H/3.1)));
+  ROWW = CN-1;
+  comp = new Float32Array(CN*NCOL);
+  live = new Float32Array(CN);
+  liveTone = new Float32Array(CN);
+  buildPeaks();
+}
+
+/* ---- the palette ramp --------------------------------------------- */
+const RAMP = [
+  [7,3,4],      // void
+  [22,7,11],    // deep
+  [60,26,22],   // copper
+  [124,74,44],  // bronze
+  [196,96,58],  // ember
+  [240,178,92], // gold
+  [246,214,138],// amber
+  [253,243,216] // cream
+];
+function rampAt(t){
+  t = t<0?0:t>1?1:t;
+  const f = t*(RAMP.length-1);
+  const i = Math.floor(f), k = f-i;
+  const a = RAMP[i], b = RAMP[Math.min(RAMP.length-1,i+1)];
+  return [a[0]+(b[0]-a[0])*k, a[1]+(b[1]-a[1])*k, a[2]+(b[2]-a[2])*k];
+}
+function css(c, a){
+  return `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+}
+
+/* ---- state -------------------------------------------------------- */
+const S = {
+  held:        false,
+  press:       0,        // 0..1 strike pressure while holding
+  holdTime:    0,        // seconds held
+  flash:       0,        // brightness of the live column (decays after release)
+  ring:        0,        // how loud the composite is still singing, 0..1
+  width:       0,        // the last strike's tonal width (kept slices only)
+  strikes:     0,
+  kept:        0,
+  toneRole:    '—',
+  toneRow:     0.5,
+  hover:       false,
+  lastSpeak:   0,
+  say:         '',
+  boot:        0,
+  pendingRelease: false
+};
+
+/* ---- backdrop: the foundry floor, baked once ---------------------- */
+let backdrop = null;
+function paintBackdrop(){
+  const bcv = document.createElement('canvas');
+  bcv.width  = Math.max(2, Math.floor(W));
+  bcv.height = Math.max(2, Math.floor(H));
+  const b = bcv.getContext('2d');
+
+  const g = b.createLinearGradient(0,0,0,H);
+  g.addColorStop(0.00,'#080304');
+  g.addColorStop(0.38,'#14070a');
+  g.addColorStop(0.74,'#1c0a0b');
+  g.addColorStop(1.00,'#0c0405');
+  b.fillStyle = g; b.fillRect(0,0,W,H);
+
+  // dust in the air, frozen — the room has been still a long time
+  for(let i=0;i<820;i++){
+    const x = Math.random()*W, y = Math.random()*H;
+    const r = Math.random()*1.5 + 0.25;
+    const a = Math.random()*0.050;
+    b.beginPath(); b.arc(x,y,r,0,Math.PI*2);
+    b.fillStyle = `rgba(240,178,92,${a})`; b.fill();
+  }
+
+  // the mould: the bell's own outline, barely there, at the bottom
+  const cx = W*0.5, cy = H*1.07, cr = Math.max(W,H)*0.66;
+  b.save();
+  b.lineCap = 'butt';
+  b.beginPath(); b.arc(cx,cy,cr,Math.PI*1.06,Math.PI*1.94);
+  b.strokeStyle = 'rgba(122,74,44,0.085)'; b.lineWidth = 36; b.stroke();
+  b.beginPath(); b.arc(cx,cy,cr*0.945,Math.PI*1.06,Math.PI*1.94);
+  b.strokeStyle = 'rgba(196,96,58,0.05)'; b.lineWidth = 2; b.stroke();
+  b.restore();
+
+  // grain plate
+  const s = 128;
+  const gc = document.createElement('canvas'); gc.width=s; gc.height=s;
+  const gg = gc.getContext('2d');
+  const id = gg.createImageData(s,s);
+  for(let i=0;i<s*s;i++){
+    const v = 128 + (Math.random()-0.5)*140;
+    id.data[i*4] = v*1.02; id.data[i*4+1] = v*0.88; id.data[i*4+2] = v*0.76;
+    id.data[i*4+3] = 26;
+  }
+  gg.putImageData(id,0,0);
+  const pat = b.createPattern(gc,'repeat');
+  b.globalCompositeOperation = 'overlay';
+  b.fillStyle = pat; b.fillRect(0,0,W,H);
+  b.globalCompositeOperation = 'source-over';
+
+  backdrop = bcv;
+}
+
+/* ---- scroll the composite one column left ------------------------- */
+function scrollComposite(){
+  // shift every row RIGHT by one: new light enters at index 0 and drifts
+  // toward the right as it ages; the oldest column falls off the end.
+  for(let y=0;y<CN;y++){
+    const off = y*NCOL;
+    comp.copyWithin(off+1, off, off+NCOL-1);
+    comp[off] = 0;
+  }
+}
+
+/* ---- evaluate the live column ------------------------------------- *
+ * live[y] is what the bell's instant looks like this frame. Each
+ * partial contributes a gaussian stripe; the stripe's half-width
+ * grows with pressure (a harder strike excites a wider band of the
+ * metal — that is what "brighter" actually is), and its height is the
+ * partial's weight times the pressure times a slow independent beat.
+ * ---------------------------------------------------------------- */
+function evaluateLive(p, t){
+  live.fill(0);
+
+  const wobble = 0.5 + 0.5*Math.sin(t*0.9);
+
+  for(const P of PARTIALS){
+    const centerRow = rowOf(P.ratio + P.jitter);
+    // half-width in rows: narrow at low pressure, fat at high
+    const hw = (1.05 + 5.6*p*p*P.weight) * (0.86 + 0.28*wobble);
+    const beat = 0.74 + 0.26*Math.sin(t*P.beat*2.2 + P.phase);
+    const amp  = P.weight * (0.16 + 0.84*p) * beat;
+
+    const lo = Math.max(0, Math.floor(centerRow - hw*2.6));
+    const hi = Math.min(CN-1, Math.ceil(centerRow + hw*2.6));
+    for(let y=lo;y<=hi;y++){
+      const d = (y-centerRow)/hw;
+      const g = Math.exp(-d*d*0.92);
+      const skew = 1 + 0.16*d;     // bright upper lip, soft lower
+      const v = amp*g*skew;
+      if(v > live[y]) live[y] = v; else live[y] += v*0.30;
+    }
+  }
+
+  // the pointer's tone: a tight hot core at the row the hand is on.
+  // This is the instrument's "which mode are you striking" feeler —
+  // without it the press has no pitch and the verb is only a weight.
+  liveTone.fill(0);
+  if(S.hover){
+    const row = S.toneRow * ROWW;
+    const cw = 1.9 + 4.6*p;
+    const lo = Math.max(0, Math.floor(row - cw*2.6));
+    const hi = Math.min(CN-1, Math.ceil(row + cw*2.6));
+    for(let y=lo;y<=hi;y++){
+      const d = (y-row)/cw;
+      const v = 0.46*p*Math.exp(-d*d*1.45);
+      liveTone[y] = v;
+      live[y] += v;
+    }
+  }
+}
+
+/* ---- deposit the live column into the composite ------------------- *
+ * Called on release (a strike has landed) and, faintly, while you are
+ * still holding past the halfway of pressure — the bell is already
+ * making up its mind before you let go. A strike that lands hard
+ * writes a wider band into the composite; a strike that lands soft
+ * writes a thin one. Nothing in the record is ever erased, only
+ * decayed on the composite's own 6% / frame clock.
+ * ---------------------------------------------------------------- */
+function deposit(strength, widthBoost){
+  const k = 0.62 * (0.34 + 0.66*strength);
+  const last = 0;   // new light enters at column 0 and scrolls right as it ages
+  for(let y=0;y<CN;y++){
+    let v = live[y] * k;
+    if(widthBoost > 0 && liveTone[y] > 0) v += liveTone[y] * k * widthBoost;
+    if(v <= 0) continue;
+    const off = y*NCOL;
+    const cur = comp[off + last];
+    // soft saturation: a strike always adds its light, but the past
+    // cannot be pushed past 1.0 — the record is a sum, not an infinity
+    comp[off + last] = Math.min(1.06, cur + v * (1 - cur*0.42));
+  }
+}
+
+/* ---- render the composite as a heat image ------------------------- *
+ * We render the composite to a small ImageData (one column per ~pixel
+ * of the screen's left half, at CN rows) and stretch it over the flame
+ * region. A deliberate blocky scale is avoided by smoothing.
+ * ---------------------------------------------------------------- */
+let tmpCanvas = null, tmpCtx = null, tmpImg = null, tmpW = 0;
+
+function ensureTmp(cw){
+  if(tmpCanvas && tmpW === cw) return;
+  tmpW = cw;
+  tmpCanvas = document.createElement('canvas');
+  tmpCanvas.width = cw; tmpCanvas.height = CN;
+  tmpCtx = tmpCanvas.getContext('2d');
+  tmpImg = tmpCtx.createImageData(cw, CN);
+}
+
+function paintComposite(y0, rh, t){
+  const cw = Math.max(2, Math.min(NCOL, Math.floor(W*0.94)));
+  ensureTmp(cw);
+  const data = tmpImg.data;
+
+  const knock = 1 - 0.14*Math.min(1, S.flash);   // the live flame dims what it is next to
+  // column 0 is the newest and holds the live edge; the record recedes
+  // to the right as it ages. Read columns 0..cw-1 and lay them across
+  // the frame so "now" sits at the left and the past trails right.
+  const srcStart = 0;
+
+  for(let y=0;y<CN;y++){
+    const off = y*NCOL;
+    const rowBase = y*cw*4;
+    for(let x=0;x<cw;x++){
+      let h = comp[off + srcStart + x] * knock;
+      if(h < 0) h = 0; else if(h > 1) h = 1;
+      h = Math.pow(h, 0.46);             // lift the deep tail into visibility
+      const c = rampAt(h);
+      const i = rowBase + x*4;
+      data[i]   = c[0];
+      data[i+1] = c[1];
+      data[i+2] = c[2];
+      data[i+3] = 255;
+    }
+  }
+  tmpCtx.putImageData(tmpImg, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(tmpCanvas, 0, 0, cw, CN, 0, y0, W, rh);
+}
+
+/* ---- the live column: the bell's instant -------------------------- */
+function paintLive(y0, rh, t){
+  // a stack of thin bands, one per composite row — this keeps the
+  // partials crisp instead of melting them into one gradient
+  const x0 = W - 4 - 5*S.flash;
+  const bw = 3 + 9*S.flash;
+  for(let y=0;y<CN;y++){
+    const v = live[y];
+    if(v < 0.004) continue;
+    const c = rampAt(Math.min(1, Math.pow(v, 0.72)*1.25));
+    ctx.fillStyle = `rgb(${c[0]|0},${c[1]|0},${c[2]|0})`;
+    const yy = y0 + (y/CN)*rh;
+    ctx.fillRect(x0, yy, bw, rh/CN + 0.9);
+  }
+}
+
+/* ---- bloom: the hot rows of the instant bleed into the room ------- */
+function paintBloom(y0, rh){
+  if(S.flash < 0.02) return;
+  let sum = 0, n = 0;
+  for(let y=0;y<CN;y++) if(live[y] > 0.45){ sum += y; n++; }
+  if(!n) return;
+  const midY = y0 + ((sum/n)/CN)*rh;
+  const R = Math.max(150, rh*0.26);
+  const a = 0.16*S.flash;
+  const g = ctx.createRadialGradient(W-8, midY, 0, W-8, midY, R);
+  g.addColorStop(0,   `rgba(246,214,138,${a})`);
+  g.addColorStop(0.38,`rgba(196,96,58,${a*0.52})`);
+  g.addColorStop(1,   'rgba(8,3,4,0)');
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = g;
+  ctx.fillRect(W-8-R, y0, R, rh);
+  ctx.restore();
+}
+
+/* ---- the pin wall: each strike leaves a bronze pin in the left rail  */
+function paintPins(y1){
+  if(!S.kept) return;
+  ctx.save();
+  for(let i=0;i<S.kept;i++){
+    const px = 26 + (i%58)*3.2;
+    const py = y1 + 8 + Math.floor(i/58)*4.2;
+    const a = 0.20 + 0.34*Math.min(1, i/Math.max(1,S.kept));
+    ctx.fillStyle = `rgba(196,96,58,${a})`;
+    ctx.fillRect(px, py, 1.8, 1.8);
+  }
+  ctx.restore();
+}
+
+/* ---- the tone probe on the left edge ------------------------------ */
+function paintProbe(y0, rh){
+  if(!S.hover) return;
+  const yy = y0 + S.toneRow*rh;
+  ctx.save();
+  ctx.fillStyle = 'rgba(240,178,92,0.18)';
+  ctx.fillRect(18, yy-1, 28, 2);
+  ctx.fillStyle = 'rgba(253,243,216,0.60)';
+  ctx.fillRect(18, yy-1, 8, 2);
+  ctx.restore();
+}
+
+/* ---- the room's own breath at the floor --------------------------- */
+function paintBreath(t){
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const br = 0.016 + 0.011*Math.sin(t*0.42);
+  const g = ctx.createLinearGradient(0, H*0.70, 0, H);
+  g.addColorStop(0,'rgba(58,26,22,0)');
+  g.addColorStop(1,`rgba(196,96,58,${Math.max(0,br)})`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, H*0.70, W, H*0.30);
+  ctx.restore();
+}
+
+/* ---- grain over the flame region, from a baked plate -------------- */
+let grainPat = null, grainSrc = null;
+function makeGrain(){
+  if(grainSrc) return grainSrc;
+  const s = 96;
+  grainSrc = document.createElement('canvas');
+  grainSrc.width = s; grainSrc.height = s;
+  const g = grainSrc.getContext('2d');
+  const id = g.createImageData(s,s);
+  for(let i=0;i<s*s;i++){
+    const v = 128 + (Math.random()-0.5)*165;
+    id.data[i*4] = v; id.data[i*4+1] = v; id.data[i*4+2] = v; id.data[i*4+3] = 255;
+  }
+  g.putImageData(id,0,0);
+  return grainSrc;
+}
+
+/* ---- the gauge ---------------------------------------------------- */
+function paintGauge(){
+  const w = gcv.width, h = gcv.height;
+  gctx.clearRect(0,0,w,h);
+  gctx.fillStyle = 'rgba(122,74,44,0.30)';
+  gctx.fillRect(0, h-1, w, 1);
+  const fw = Math.floor(w*Math.max(0, Math.min(1, S.press)));
+  if(fw > 0){
+    const g = gctx.createLinearGradient(0,0,fw,0);
+    g.addColorStop(0,'#8a2f24');
+    g.addColorStop(0.55,'#c2603a');
+    g.addColorStop(1,'#f6d68a');
+    gctx.fillStyle = g;
+    gctx.fillRect(0, h-1, fw, 1);
+  }
+  // the "hard enough to keep" mark
+  gctx.fillStyle = 'rgba(253,243,216,0.36)';
+  gctx.fillRect(Math.floor(w*0.62), 2, 1, h-2);
+  // the tonal-width readout: a small bracket at the right
+  gctx.fillStyle = 'rgba(196,96,58,0.45)';
+  const bw = Math.floor(w*Math.min(1, S.width));
+  gctx.fillRect(w-bw, 0, bw, 1);
+}
+
+/* ---- the foundry's voice ------------------------------------------ */
+const L_KEPT = [
+  'pinned. the composite keeps it.',
+  'it has been written into the aftertone.',
+  'another night the record will not be able to unhear.',
+  'that one is in the metal now.',
+  'the stack takes it without argument.'
+];
+const L_SOFT = [
+  'too light. the tone stays in the bronze.',
+  'the bronze did not wake — try the weight of a hand that means it.',
+  'a strike that shallow is a knock, not a bell.',
+  'barely a tap. the mould does not notice.'
+];
+
+function speak(pool){
+  const now = performance.now();
+  if(now - S.lastSpeak < 2500) return;
+  let line = pool[Math.floor(Math.random()*pool.length)];
+  if(line === S.say) line = pool[(pool.indexOf(line)+1)%pool.length];
+  S.say = line;
+  S.lastSpeak = now;
+  const el = document.getElementById('say');
+  el.textContent = line;
+  el.style.opacity = '1';
+  clearTimeout(speak._t);
+  speak._t = setTimeout(()=>{ el.style.opacity = '0'; }, 5200);
+}
+
+/* ---- the strike: on release --------------------------------------- */
+function release(){
+  const p = S.press;
+
+  // the column is rebuilt at the pressure the strike actually reached, so
+  // the deposit writes the strike you made and not a decayed ghost of it
+  evaluateLive(Math.max(0.02, p), (performance.now() - S.boot)/1000);
+
+  if(p >= 0.62){
+    // kept: a hard strike. It lands a wide band of light into the
+    // composite and adds a pin.
+    S.kept++;
+    S.strikes++;
+    S.width = 0.32 + 0.68*p;
+    deposit(p, 1.0 + 0.5*p);
+    S.ring = Math.min(1, S.ring + 0.26 + 0.28*p);
+    S.flash = Math.max(S.flash, 0.62 + 0.38*p);
+    speak(L_KEPT);
+  } else if(p >= 0.16){
+    // soft: a thin band, no pin. The record thickens a little.
+    S.strikes++;
+    S.width = 0.10 + 0.34*p;
+    deposit(p, 0);
+    S.flash = Math.max(S.flash, 0.24 + 0.30*p);
+  } else {
+    // a tap: a puff of light only. The composite is not written to.
+    S.strikes++;
+    S.width = 0;
+    S.flash = Math.max(S.flash, 0.12 + 0.16*p);
+    speak(L_SOFT);
+  }
+
+  S.press = 0;
+  S.holdTime = 0;
+  S.pendingRelease = true;
+}
+
+/* ---- the tone under the pointer ----------------------------------- *
+ * The pointer is an ATTRACTOR, not a selector. Every partial feels the
+ * hand at its own strength — the tierce hardest, then the prime and the
+ * nominal, the hum only faintly — so the tone you strike is the one the
+ * metal has been leaning toward, not the one nearest your finger. A
+ * bell's tierce is a minor third and it is the partial that makes the
+ * bell sound like itself, which is why it pulls hardest here.        */
+const PULL = {
+  hum: 0.22, prime: 0.56, tierce: 0.62, quint: 0.34, nominal: 0.42,
+  deciem: 0.26, undeciem: 0.20, duodeciem: 0.18, quartz: 0.14,
+  ninth: 0.12, sext: 0.10, sep: 0.08, oct: 0.07, 'oct-ninth': 0.06,
+  tenth: 0.05, top: 0.04
+};
+
+function probeTone(py){
+  // Each partial's pull is a gaussian around the hand's height, weighted
+  // by its PULL. The winner takes the tone, and the hand does not have to
+  // touch a mode to make it sing — leaning near the tierce is enough.
+  let best = peaks[0], bestScore = -1;
+  for(const q of peaks){
+    const d = Math.abs(q.row/ROWW - py);
+    const pull = PULL[q.role] === undefined ? 0.06 : PULL[q.role];
+    const score = pull * Math.exp(-d*d/(2*0.085*0.085));
+    if(score > bestScore){ bestScore = score; best = q; }
+  }
+  S.toneRole = best.role;
+  S.toneRow = best.row/ROWW;
+}
+
+/* ---- input -------------------------------------------------------- */
+function mapPointer(e){
+  const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left)/r.width;
+  const y = (e.clientY - r.top)/r.height;
+  S.hover = true;
+  const py = (y - TOP)/(BOT - TOP);
+  probeTone(Math.max(0, Math.min(1, py)));
+  // horizontal position only matters for the press: the further right
+  // you press, the more pressure the lever has behind it (a slight
+  // offset so the right edge of the frame is where the hammer is)
+  S.lever = Math.max(0, Math.min(1, x));
+}
+
+function onDown(e){
+  mapPointer(e);
+  S.held = true;
+  S.holdTime = 0;
+}
+function onMove(e){
+  if(e.pointerType === 'mouse' || S.held) mapPointer(e);
+}
+function onUp(){
+  if(S.held){ release(); S.held = false; }
+}
+function onLeave(){ S.hover = false; }
+
+window.addEventListener('pointerdown', onDown, {passive:true});
+window.addEventListener('pointermove', onMove, {passive:true});
+window.addEventListener('pointerup',   onUp,    {passive:true});
+window.addEventListener('pointercancel', onUp,  {passive:true});
+window.addEventListener('blur', onUp);
+
+window.addEventListener('keydown', (e)=>{
+  if(e.code === 'Space' && !S.held){
+    e.preventDefault();
+    S.held = true; S.holdTime = 0; S.hover = true;
+  }
+  if((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey){
+    comp.fill(0);
+    S.kept = 0; S.strikes = 0; S.ring = 0; S.flash = 0; S.width = 0;
+    buildPartials(); buildPeaks();
+  }
+});
+window.addEventListener('keyup', (e)=>{
+  if(e.code === 'Space'){ e.preventDefault(); if(S.held){ release(); S.held = false; } }
+});
+
+/* ---- resize ------------------------------------------------------- */
+function resize(){
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = Math.max(320, window.innerWidth);
+  H = Math.max(320, window.innerHeight);
+  cv.width  = Math.floor(W*DPR);
+  cv.height = Math.floor(H*DPR);
+  cv.style.width = W+'px';
+  cv.style.height = H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  alloc();
+  paintBackdrop();
+  grainPat = null;
+}
+
+/* ---- the loop ----------------------------------------------------- */
+let lastT = 0;
+
+function frame(now){
+  const dt = Math.min(0.05, (now - lastT)/1000 || 0.016);
+  lastT = now;
+  const t = (now - S.boot)/1000;
+
+  /* pressure: fills while you hold, at a rate shaped by where you
+     pressed (a lever more toward the right of the frame has more
+     weight behind it). Falls instantly at release.                  */
+  if(S.held){
+    S.holdTime += dt;
+    const lever = 0.62 + 0.38*(S.lever === undefined ? 0.5 : S.lever);
+    const rate = (1/MAX_HOLD) * lever * (1.35 - 0.35*S.press);
+    S.press = Math.min(1, S.press + dt*rate*2.2);
+  } else if(S.press > 0){
+    S.press = Math.max(0, S.press - dt*1.2);
+  }
+
+  /* the live column: bright at pressure, and after release it keeps
+     decaying rather than snapping to black                        */
+  const target = S.held ? S.press : 0;
+  S.flash += (target - S.flash) * Math.min(1, dt*(S.held ? 7.0 : 2.2));
+  if(S.flash < 0.002 && !S.held) S.flash = 0;
+
+  /* the ring: how much the composite is still singing               */
+  S.ring *= (1 - dt*0.26);
+  if(S.ring < 0.001) S.ring = 0;
+
+  /* decay the composite in place                                    */
+  const decay = Math.pow(ALPHA, dt*60);
+  for(let i=0;i<comp.length;i++){
+    if(comp[i] > 1e-5){ comp[i] *= decay; }
+    else comp[i] = 0;
+  }
+
+  /* the live column                                                    */
+  const pEff = S.held ? Math.max(0.02, S.press) : 0;
+  if(!S.pendingRelease) evaluateLive(pEff, t);
+  S.pendingRelease = false;
+
+  /* holding past halfway writes a faint band before you let go: the
+     bell is already committing. This is the piece's one subtlety —
+     a strike you hold and release is not the same as a tap-and-
+     release, and the composite knows before you do.                  */
+  if(S.held && S.press > 0.55){
+    deposit(S.press*0.34, 0);
+  }
+
+  /* scroll AFTER depositing: the column just written at index 0 now
+     takes one step toward the past (index 1), and every older column
+     steps right with it. The record is a sheet of light receding from
+     the live edge.                                                 */
+  scrollComposite();
+
+  /* ---- draw ---- */
+  const y0 = Math.floor(TOP*H);
+  const y1 = Math.floor(BOT*H);
+  const rh = y1 - y0;
+
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(backdrop, 0, 0, W, H);
+
+  paintComposite(y0, rh, t);
+  paintBloom(y0, rh);
+  paintLive(y0, rh, t);
+
+  // the "now" hairline
+  ctx.save();
+  ctx.strokeStyle = `rgba(240,178,92,${0.09 + 0.28*S.flash})`;
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(W-2.5, y0); ctx.lineTo(W-2.5, y1); ctx.stroke();
+  ctx.restore();
+
+  // fine grain over the flame region
+  ctx.save();
+  ctx.globalCompositeOperation = 'overlay';
+  ctx.globalAlpha = 0.155;
+  if(!grainPat) grainPat = ctx.createPattern(makeGrain(), 'repeat');
+  ctx.fillStyle = grainPat;
+  ctx.fillRect(0, y0, W, rh);
+  ctx.restore();
+
+  paintPins(y1);
+  paintProbe(y0, rh);
+  paintBreath(t);
+  paintGauge();
+
+  /* ---- chrome ---- */
+  document.getElementById('cPress').textContent = S.press.toFixed(2);
+  document.getElementById('cRing').textContent  = S.ring.toFixed(2);
+  document.getElementById('cTone').textContent  = S.toneRole;
+  document.getElementById('cStrike').textContent= S.strikes;
+  document.getElementById('cKept').textContent  = S.kept;
+  document.getElementById('cWidth').textContent = S.width.toFixed(2);
+
+  const mm = Math.floor(t/60), ss = Math.floor(t%60);
+  document.getElementById('clock').textContent =
+    String(mm).padStart(2,'0') + ':' + String(ss).padStart(2,'0');
+
+  const rd = document.getElementById('readout');
+  rd.textContent = S.held
+    ? (S.press >= 0.62 ? 'this will be kept' : 'press further')
+    : (S.kept ? 'the record thickens' : 'press to strike');
+
+  requestAnimationFrame(frame);
+}
+
+/* ---- boot --------------------------------------------------------- */
+buildPartials();
+resize();
+S.boot = performance.now();
+S.hover = false;
+requestAnimationFrame((n)=>{ lastT = n; frame(n); });
+
+})();
+</script>
+</body>
+</html>
