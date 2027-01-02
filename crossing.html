@@ -1,0 +1,1101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crossing</title>
+<style>
+  :root{
+    --void:#04050b;
+    --deep:#07091a;
+    --slate:#111d2e;
+    --steel:#2b3d52;
+    --fog:#7c93a6;
+    --pale:#afc2d1;
+    --ice:#d3e0ec;
+    --moon:#eaf2f8;
+    --glass:#7fbfc9;
+    --frost:#c9e8ee;
+    --vermilion:#ff5a3c;
+    --coral:#ff8a6a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--void);
+    color:var(--ice);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif;
+    overflow:hidden;cursor:crosshair;-webkit-font-smoothing:antialiased;
+  }
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+
+  .chrome{
+    position:fixed;pointer-events:none;
+    font-family:"SFMono-Regular",Menlo,Consolas,monospace;
+    font-size:10px;letter-spacing:.2em;text-transform:uppercase;
+    color:var(--fog);padding:20px 24px;line-height:1.9;
+  }
+  .chrome b{color:var(--glass);font-weight:500}
+  .chrome em{font-style:normal;color:var(--vermilion)}
+  #tl{top:0;left:0}
+  #tl .t{display:block;font-family:"Iowan Old Style",Palatino,serif;
+    font-size:15px;letter-spacing:.36em;text-transform:uppercase;
+    color:var(--moon);opacity:.94;margin-bottom:.55em}
+  #tl .s{display:block;font-size:9px;letter-spacing:.3em;color:var(--fog);
+    margin-top:.4em;text-transform:uppercase}
+  #tr{top:0;right:0;text-align:right}
+  #bl{bottom:0;left:0;max-width:44ch}
+  #br{bottom:0;right:0;text-align:right}
+  #bl .p{color:var(--pale);font-family:"Iowan Old Style",Palatino,serif;
+    font-size:12px;letter-spacing:.06em;text-transform:none;line-height:1.7;
+    opacity:.9;display:block;max-width:40ch;
+    transition:opacity .8s ease}
+  #bl .p.off{opacity:0}
+
+  .readout{font-size:10px;letter-spacing:.22em}
+  .readout b{display:inline-block;min-width:4.6em;text-align:right}
+  #clock{color:var(--ice)}
+  #shot{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(120% 96% at 50% 46%,
+      rgba(4,5,11,0) 30%, rgba(4,5,11,.5) 72%, rgba(4,5,11,.94) 100%)}
+  #grain{position:fixed;inset:0;pointer-events:none;opacity:.22;
+    mix-blend-mode:overlay;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/></filter><rect width='140' height='140' filter='url(%23n)' opacity='.55'/></svg>")}
+  #hint{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);
+    font-family:"SFMono-Regular",Menlo,monospace;font-size:9px;
+    letter-spacing:.28em;text-transform:uppercase;color:var(--fog);
+    opacity:.5;pointer-events:none}
+  @media (max-width:720px){
+    #bl{max-width:30ch}
+    #bl .p{font-size:11px}
+    #tr,#br{display:none}
+  }
+</style>
+</head>
+<body>
+<canvas id="veil"></canvas>
+<div id="shot"></div>
+<div id="grain"></div>
+
+<div class="chrome" id="tl">
+  <span class="t">Crossing</span>
+  <span class="s">a window, at the hour it stops reflecting</span>
+  <span class="s" id="state">the room: lit</span>
+</div>
+
+<div class="chrome" id="tr">
+  <div>crossed <b id="crossed">0</b></div>
+  <div>refused <b id="refused">0</b></div>
+  <div>bound <b id="bound">0</b></div>
+</div>
+
+<div class="chrome" id="bl">
+  <span class="p" id="prose">the room is brighter than the night is.</span>
+</div>
+
+<div class="chrome" id="br">
+  <div class="readout"><span>night</span> <b id="clock">--:--:--</b></div>
+  <div class="readout" style="margin-top:6px"><span>you</span> <b id="hand">— · —</b></div>
+</div>
+
+<div id="hint">press and hold &nbsp;·&nbsp; drag the sill &nbsp;·&nbsp; space holds &nbsp;·&nbsp; r recuts the room</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ------------------------------------------------------------------ *
+   *  CROSSING
+   *
+   *  A threshold that exists only in silhouette.
+   *
+   *  One glass plane fills the frame. On one side of a moving sill the
+   *  pane is still MIRROR — it shows you the room, bright and early.
+   *  On the other it is NIGHT — the room has gone dark and the glass is
+   *  finally transparent into the street.
+   *
+   *  You cannot cross a line that does not move, so the sill is the only
+   *  thing in the piece you may move. But the mirror keeps a ledger of
+   *  where your hand has been, and it renders each place at the hour it
+   *  was when you touched it. So sliding the sill forward to open the
+   *  night is also what leaves your own outline standing in the glass.
+   *
+   *  THE ONE LAW: a shadow can be walked through only while the sill is
+   *  in front of it. Once the sill has passed a place, the shadow of the
+   *  hour you touched there is behind you and can never be entered —
+   *  the same ghost, refused. Nothing opens a place back up except the
+   *  next touch, which repaints it with the present.
+   * ------------------------------------------------------------------ */
+
+  const cv = document.getElementById('veil');
+  const ctx = cv.getContext('2d', { alpha: false });
+  const elState = document.getElementById('state');
+  const elProse = document.getElementById('prose');
+  const elCrossed = document.getElementById('crossed');
+  const elRefused = document.getElementById('refused');
+  const elBound = document.getElementById('bound');
+  const elClock = document.getElementById('clock');
+  const elHand = document.getElementById('hand');
+
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = t => t * t * (3 - 2 * t);
+  const hash = (x, y) => {
+    let h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+    return h - Math.floor(h);
+  };
+
+  let W = 0, H = 0, DPR = 1;
+
+  /* the hour, as a slow number: 0 = deep night, 1 = the room at full lit */
+  const HOUR_PERIOD = 23.4;      // seconds for a full arc of the hour
+  const SILL_STOPS = 5;          // the sill may sit in five graded notches
+  const TOL = 0.028;             // how near a found mark your hand must be
+  const SILL_WINDOW = 0.10;      // how near the seam a shadow must be to cross
+
+  const S = {
+    t0: performance.now(),
+    sill: 0.40,                  // where the sill sits, 0..1 (px normalised)
+    sillTarget: 0.40,
+    hour: 0.0,                   // current hour value, derived from t0
+    hourAt: new WeakMap(),       // per-body: the hour it was painted at
+    marks: [],                   // found strokes: {kind,x,y,rx,ry,born,hour}
+    bodies: [],                  // the hour-0 bodies, reseeded per cut
+    seed: (Math.random() * 1e6) | 0,
+    view: { x: 0, y: 0, t: 0 },  // last pointer
+    held: false,
+    holding: false,
+    crossPending: null,
+    crossed: 0,
+    refused: 0,
+    bound: 0,
+    lastSpeak: -9999,
+    speechIdx: {},
+    reveal: 0,                   // seal of crossing, for the aperture
+    cells: null,
+    cw: 0, ch: 0,
+    palette: null
+  };
+
+  /* -------------------------------------------------------------- *
+   *  colour
+   * -------------------------------------------------------------- */
+  function palette() {
+    return {
+      void:'#04050b', deep:'#07091a', slate:'#111d2e', steel:'#2b3d52',
+      fog:'#7c93a6', pale:'#afc2d1', ice:'#d3e0ec', moon:'#eaf2f8',
+      glass:'#7fbfc9', frost:'#c9e8ee', vermilion:'#ff5a3c', coral:'#ff8a6a'
+    };
+  }
+
+  /* -------------------------------------------------------------- *
+   *  the bodies — the room's furniture, reduced to what a window
+   *  would remember: an outline of the frame, and a handful of
+   *  silhouettes that are only ever seen as reflections.
+   * -------------------------------------------------------------- */
+  function seedBodies() {
+    const rnd = mulberry(S.seed);
+    const list = [];
+
+    // the two vertical jambs — the reflection's own edges
+    list.push({ kind:'jambL', x:0.085, y:0.5, w:0.055, h:1.0 });
+    list.push({ kind:'jambR', x:0.915, y:0.5, w:0.055, h:1.0 });
+
+    // the lamp: a disc with a fringe, always somewhere upper-left of centre
+    list.push({
+      kind:'lamp', x: 0.30 + rnd()*0.12, y: 0.28 + rnd()*0.10,
+      w: 0.055, h: 0.055, phase: rnd() * TAU, pulse: 0.6 + rnd()*0.9
+    });
+
+    // three to six chairs, low, near the sill's own horizon
+    const chairs = 3 + ((rnd() * 4) | 0);
+    for (let i = 0; i < chairs; i++) {
+      list.push({
+        kind:'chair',
+        x: 0.16 + rnd() * 0.68,
+        y: 0.60 + rnd() * 0.22,
+        w: 0.035 + rnd() * 0.035,
+        h: 0.10 + rnd() * 0.13,
+        lean: (rnd() - 0.5) * 0.6,
+        phase: rnd() * TAU
+      });
+    }
+
+    // a doorway at the far right of the reflected room, always ajar
+    list.push({ kind:'door', x: 0.78 + rnd()*0.06, y: 0.56, w: 0.10, h: 0.42, ajar: 0.18 + rnd()*0.3 });
+
+    // one figure standing at the glass — the room's own witness
+    list.push({
+      kind:'figure',
+      x: 0.44 + rnd()*0.14, y: 0.62 + rnd()*0.08,
+      w: 0.032, h: 0.30, phase: rnd() * TAU
+    });
+
+    S.bodies = list;
+  }
+
+  function mulberry(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  /* -------------------------------------------------------------- *
+   *  the sill — a single graded position. The sill is not a bar we
+   *  draw; it is the seam where mirror stops and night starts, and
+   *  the pane's own microstructure makes it visible.
+   * -------------------------------------------------------------- */
+  function sillSnapped(px) {
+    const steps = SILL_STOPS - 1;
+    return clamp(Math.round(clamp(px, 0, 1) * steps) / steps, 0, 1);
+  }
+
+  function updateSill(dt) {
+    const k = 1 - Math.exp(-dt * 3.4);
+    S.sill = lerp(S.sill, S.sillTarget, k);
+    if (Math.abs(S.sill - S.sillTarget) < 0.0006) S.sill = S.sillTarget;
+  }
+
+  /* -------------------------------------------------------------- *
+   *  the hour
+   * -------------------------------------------------------------- */
+  function hourNow(ms) {
+    const t = (ms - S.t0) / 1000;
+    // a slow arc, never flat: there is always a slightly darker hour coming
+    const a = 0.5 + 0.36 * Math.sin((t / HOUR_PERIOD) * TAU)
+                   + 0.10 * Math.sin((t / (HOUR_PERIOD * 0.37)) * TAU + 1.7);
+    return clamp(a, 0.05, 0.97);
+  }
+
+  /* -------------------------------------------------------------- *
+   *  the ledger — found marks. Each mark belongs to one body and is
+   *  born at the hour the hand was then holding. Repainting a mark
+   *  (a touch on an empty-but-still-remembered place) relights it.
+   * -------------------------------------------------------------- */
+  function markNear(x, y, r, includeFresh) {
+    for (let i = S.marks.length - 1; i >= 0; i--) {
+      const m = S.marks[i];
+      // each finding owns its own footprint: an ellipse a little larger
+      // than the rim you can see, so the hand can be clumsy by ~30%
+      const dx = (x - m.x) / (m.rx * 1.45);
+      const dy = (y - m.y) / (m.ry * 1.45);
+      if (dx * dx + dy * dy < 1) {
+        // the mark you have just made is not yet the glass's — a second
+        // press on it makes a second finding, not a crossing
+        if (!includeFresh && S.boundJustNow && performance.now() - S.boundJustNow < 900) continue;
+        return m;
+      }
+    }
+    return null;
+  }
+
+  function markIsLive(m) {
+    // A finding is walkable only when the seam has moved ONTO it: the
+    // sill is the threshold, so the mark has to be where the sill now is
+    // — behind the sill it is a shadow you already passed; in front of
+    // it, it is still just the room. The window is deliberately narrow:
+    // you have to bring the seam to the shadow, not the shadow to you.
+    return Math.abs(m.x - S.sill) < SILL_WINDOW;
+  }
+
+  function bindCrossing(x, y) {
+    const m = markNear(x, y, { w: W, h: H });
+    if (!m) return false;
+    // you cannot walk through a shadow you have just made: the glass has
+    // not yet had a chance to disagree with you about it
+    if (S.boundJustNow && performance.now() - S.boundJustNow < 900) return false;
+    if (markIsLive(m)) {
+      S.crossPending = m;
+      return true;
+    }
+    // the shadow is behind the sill: it is refused, and it says so once
+    S.refused++;
+    elRefused.textContent = S.refused;
+    glowRefused(m);
+    speak('refused', 2600);
+    return false;
+  }
+
+  /* a short bright refusal, kept as a decaying ring on the mark */
+  function glowRefused(m) {
+    m.refuse = 1.0;
+  }
+
+  /* -------------------------------------------------------------- *
+   *  the crossing itself: a found mark is walked through at the
+   *  instant the sill is in front of it. The pane opens into a
+   *  circular aperture of night, and the mark is consumed.
+   * -------------------------------------------------------------- */
+  function completeCrossing() {
+    const m = S.crossPending;
+    S.crossPending = null;
+    if (!m) return;
+    if (!markIsLive(m)) { S.refused++; elRefused.textContent = S.refused; speak('refused', 2600); return; }
+    const i = S.marks.indexOf(m);
+    if (i >= 0) S.marks.splice(i, 1);
+    S.crossed++;
+    elCrossed.textContent = S.crossed;
+    S.reveal = 1.0;
+    S.revealAt = { x: m.x, y: m.y, r: Math.max(0.05, Math.min(0.22, (m.rx || 0.05) * 2.2)) };
+    speak('crossed', 2200);
+  }
+
+  /* -------------------------------------------------------------- *
+   *  the aperture — a circular hole where night is directly seen.
+   *  It opens on a crossing and closes over ~1.4s.
+   * -------------------------------------------------------------- */
+  function updateReveal(dt) {
+    if (S.reveal > 0) {
+      S.reveal = Math.max(0, S.reveal - dt / 1.4);
+    }
+  }
+
+  /* -------------------------------------------------------------- *
+   *  the pane's material: a grid of micro-tiles, each one the size
+   *  of a fingernail, whose reflection coefficient / transmission
+   *  is one scalar per cell. One field, two reads, so a single value
+   *  can be *both* the room you see and the street you see through.
+   * -------------------------------------------------------------- */
+  function buildCells() {
+    S.cw = Math.max(48, Math.floor(W / 9));
+    S.ch = Math.max(34, Math.floor(H / 9));
+    S.cells = {
+      // 'm' = mirror strength, 'n' = night transmission, 'ph' = noise phase
+      m: new Float32Array(S.cw * S.ch),
+      n: new Float32Array(S.cw * S.ch),
+      ph: new Float32Array(S.cw * S.ch),
+      a: new Float32Array(S.cw * S.ch),   // marks' own light, decays
+    };
+    const rnd = mulberry(S.seed ^ 0x9e3779b9);
+    for (let i = 0; i < S.cw * S.ch; i++) {
+      S.cells.m[i] = 0.55 + rnd() * 0.45;
+      S.cells.n[i] = 0.55 + rnd() * 0.45;
+      S.cells.ph[i] = rnd() * TAU;
+      S.cells.a[i] = 0;
+    }
+  }
+
+  /* a little light where the hand is — the pane notices being touched */
+  function depositLight(x, y, amt) {
+    if (!S.cells) return;
+    const cx = clamp((x * S.cw) | 0, 0, S.cw - 1);
+    const cy = clamp((y * S.ch) | 0, 0, S.ch - 1);
+    for (let j = -3; j <= 3; j++) {
+      for (let i = -3; i <= 3; i++) {
+        const gx = cx + i, gy = cy + j;
+        if (gx < 0 || gy < 0 || gx >= S.cw || gy >= S.ch) continue;
+        const d2 = (i * i + j * j) / 9.0;
+        const fall = Math.max(0, 1 - d2);
+        const k = gy * S.cw + gx;
+        S.cells.a[k] = Math.min(1.4, S.cells.a[k] + amt * fall);
+      }
+    }
+  }
+
+  /* -------------------------------------------------------------- *
+   *  REFLECTION PASS  (screen blend)
+   * -------------------------------------------------------------- */
+  function drawReflection(ms) {
+    const t = (ms - S.t0) / 1000;
+    const salt = ms * 0.00018;
+    const sillPx = S.sill * W;
+    const h = S.hour;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+
+    /* -- the mirrored room: light from the left, falling off right -- */
+    const lamp = S.bodies.find(b => b.kind === 'lamp');
+    if (lamp) {
+      const lx = lamp.x * W, ly = lamp.y * H;
+      const breathe = 1 + 0.10 * Math.sin(t * lamp.pulse + lamp.phase);
+      const rad = W * (0.24 + 0.10 * h) * breathe;
+
+      // broad room glow
+      const g = ctx.createRadialGradient(lx, ly, 0, lx, ly, rad);
+      g.addColorStop(0, `rgba(211,224,236,${0.20 + 0.24 * h})`);
+      g.addColorStop(0.18, `rgba(175,194,209,${0.11 + 0.15 * h})`);
+      g.addColorStop(0.55, `rgba(124,147,166,${0.05 + 0.06 * h})`);
+      g.addColorStop(1, 'rgba(7,9,26,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+
+      // lamp core + fringe
+      const core = ctx.createRadialGradient(lx, ly, 0, lx, ly, rad * 0.16);
+      core.addColorStop(0, `rgba(234,242,248,${0.55 + 0.3 * h})`);
+      core.addColorStop(1, 'rgba(234,242,248,0)');
+      ctx.fillStyle = core;
+      ctx.beginPath(); ctx.arc(lx, ly, rad * 0.16, 0, TAU); ctx.fill();
+    }
+
+    /* -- the bodies, drawn as inverted light: their absence is the
+           shape, so they are filled with the room's dark and then
+           their rim is flooded with the lamp's edge -- */
+    for (const b of S.bodies) {
+      if (b.kind === 'lamp') continue;
+      const bx = b.x * W, by = b.y * H;
+
+      if (b.kind === 'jambL' || b.kind === 'jambR') {
+        // the frame's own edge — a hard bright seam, fading toward the room
+        const x0 = bx - b.w * W * 0.5;
+        const grd = ctx.createLinearGradient(x0, 0, x0 + b.w * W, 0);
+        if (b.kind === 'jambL') {
+          grd.addColorStop(0, 'rgba(175,194,209,0)');
+          grd.addColorStop(0.75, `rgba(211,224,236,${0.10 + 0.14 * h})`);
+          grd.addColorStop(1, 'rgba(234,242,248,0)');
+        } else {
+          grd.addColorStop(0, 'rgba(234,242,248,0)');
+          grd.addColorStop(0.25, `rgba(211,224,236,${0.07 + 0.10 * h})`);
+          grd.addColorStop(1, 'rgba(175,194,209,0)');
+        }
+        ctx.fillStyle = grd;
+        ctx.fillRect(x0, 0, b.w * W, H);
+        continue;
+      }
+
+      if (b.kind === 'chair') {
+        const w = b.w * W, hh = b.h * H;
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(b.lean * 0.14 + 0.02 * Math.sin(t * 0.5 + b.phase));
+        // the chair's back: a tall thin quench of light, and a seat
+        const grd = ctx.createLinearGradient(0, -hh, 0, hh * 0.2);
+        grd.addColorStop(0, 'rgba(124,147,166,0)');
+        grd.addColorStop(0.5, `rgba(175,194,209,${0.07 + 0.10 * h})`);
+        grd.addColorStop(1, `rgba(211,224,236,${0.05 + 0.09 * h})`);
+        ctx.fillStyle = grd;
+        ctx.beginPath();
+        ctx.roundRect(-w * 0.5, -hh, w, hh * 1.15, w * 0.22);
+        ctx.fill();
+        // the seat's lip catches the lamp
+        ctx.fillStyle = `rgba(234,242,248,${0.10 + 0.16 * h})`;
+        ctx.fillRect(-w * 0.62, -hh * 0.06, w * 1.24, 1.5);
+        ctx.restore();
+        continue;
+      }
+
+      if (b.kind === 'door') {
+        const w = b.w * W, hh = b.h * H;
+        // a doorway ajar: a warm slit, then the panel's own lean
+        const grd = ctx.createLinearGradient(bx, by - hh * 0.5, bx + w, by + hh * 0.5);
+        grd.addColorStop(0, 'rgba(212,255,255,0)');
+        grd.addColorStop(0.42, `rgba(201,232,238,${0.10 + 0.13 * h})`);
+        grd.addColorStop(0.55, `rgba(234,242,248,${0.13 + 0.16 * h})`);
+        grd.addColorStop(1, 'rgba(124,147,166,0)');
+        ctx.fillStyle = grd;
+        ctx.beginPath();
+        ctx.moveTo(bx - w * 0.5, by + hh * 0.5);
+        ctx.lineTo(bx - w * (0.5 - b.ajar), by - hh * 0.5);
+        ctx.lineTo(bx + w * 0.5, by - hh * 0.5);
+        ctx.lineTo(bx + w * 0.5, by + hh * 0.5);
+        ctx.closePath();
+        ctx.fill();
+        continue;
+      }
+
+      if (b.kind === 'figure') {
+        const w = b.w * W, hh = b.h * H;
+        const sway = Math.sin(t * 0.35 + b.phase) * 0.008 * W;
+        // head, shoulders, the long fall of a coat — drawn as a quench
+        ctx.save();
+        ctx.translate(bx + sway, by);
+        const grd = ctx.createLinearGradient(0, -hh, 0, hh * 0.5);
+        grd.addColorStop(0, `rgba(234,242,248,${0.14 + 0.16 * h})`);
+        grd.addColorStop(0.3, `rgba(175,194,209,${0.08 + 0.10 * h})`);
+        grd.addColorStop(1, 'rgba(17,29,46,0)');
+        ctx.fillStyle = grd;
+        ctx.beginPath();
+        ctx.arc(0, -hh * 0.82, w * 0.52, 0, TAU);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(-w * 0.86, -hh * 0.60);
+        ctx.quadraticCurveTo(-w * 1.05, -hh * 0.2, -w * 0.72, hh * 0.42);
+        ctx.lineTo(w * 0.72, hh * 0.42);
+        ctx.quadraticCurveTo(w * 1.05, -hh * 0.2, w * 0.86, -hh * 0.60);
+        ctx.quadraticCurveTo(0, -hh * 0.72, -w * 0.86, -hh * 0.60);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    /* -- the pane's own grain: micro-tiles that flicker at the hour's
+           pace. This is the material of the glass, not an overlay: the
+           mirror and the night read the SAME field, which is why the
+           seam between them is a change in coefficient and not a line -- */
+    if (S.cells) {
+      const { m, n, ph, a } = S.cells;
+      const cw = S.cw, ch = S.ch;
+      const tw = W / cw, th = H / ch;
+      for (let gy = 0; gy < ch; gy++) {
+        for (let gx = 0; gx < cw; gx++) {
+          const k = gy * cw + gx;
+          const px = (gx + 0.5) * tw, py = (gy + 0.5) * th;
+          const isMirror = (gx / cw) < S.sill;
+
+          if (isMirror) {
+            const flick = 0.5 + 0.5 * Math.sin(t * (0.6 + 0.5 * m[k]) + ph[k] + salt * 40);
+            const al = (0.035 + 0.075 * h) * m[k] * (0.55 + 0.45 * flick);
+            ctx.fillStyle = `rgba(211,224,236,${al.toFixed(4)})`;
+            ctx.fillRect(px - tw * 0.42, py - th * 0.42, tw * 0.84, th * 0.84);
+          } else {
+            const flick = 0.5 + 0.5 * Math.sin(t * (0.4 + 0.5 * n[k]) + ph[k] * 1.7);
+            const al = (0.02 + 0.05 * (1 - h)) * n[k] * (0.5 + 0.5 * flick);
+            ctx.fillStyle = `rgba(127,191,201,${al.toFixed(4)})`;
+            ctx.fillRect(px - tw * 0.42, py - th * 0.42, tw * 0.84, th * 0.84);
+          }
+          // the hand's light, deposited on the pane
+          if (a[k] > 0.004) {
+            const al = Math.min(0.5, a[k] * 0.30);
+            ctx.fillStyle = `rgba(255,138,106,${al.toFixed(4)})`;
+            ctx.fillRect(px - tw * 0.5, py - th * 0.5, tw, th);
+          }
+        }
+      }
+    }
+
+    /* -- the sill itself: not a bar, a graded seam. Warmth on the
+           mirror's side (the room is still lit there), cold just past it -- */
+    const sillX = sillPx;
+    const bandW = Math.max(18, W * 0.035);
+    const seam = ctx.createLinearGradient(sillX - bandW, 0, sillX + bandW, 0);
+    seam.addColorStop(0, 'rgba(255,90,60,0)');
+    seam.addColorStop(0.40, `rgba(255,138,106,${0.06 + 0.10 * h})`);
+    seam.addColorStop(0.50, `rgba(255,90,60,${0.22 + 0.24 * h})`);
+    seam.addColorStop(0.60, `rgba(127,191,201,${0.10 + 0.12 * (1 - h)})`);
+    seam.addColorStop(1, 'rgba(127,191,201,0)');
+    ctx.fillStyle = seam;
+    ctx.fillRect(sillX - bandW, 0, bandW * 2, H);
+
+    /* the sill's bright tick — one hairline carried the whole height */
+    ctx.fillStyle = `rgba(255,138,106,${0.34 + 0.3 * h})`;
+    ctx.fillRect(sillX - 0.6, 0, 1.2, H);
+
+    /* the aperture: a found shadow, walked through */
+    if (S.reveal > 0 && S.revealAt) {
+      const a = S.reveal, ax = S.revealAt.x * W, ay = S.revealAt.y * H;
+      const r = S.revealAt.r * Math.min(W, H) * (1.15 - a * 0.45);
+      const ag = ctx.createRadialGradient(ax, ay, 0, ax, ay, r);
+      ag.addColorStop(0, `rgba(127,191,201,${0.34 * a})`);
+      ag.addColorStop(0.55, `rgba(211,224,236,${0.12 * a})`);
+      ag.addColorStop(1, 'rgba(4,5,11,0)');
+      ctx.fillStyle = ag;
+      ctx.beginPath(); ctx.arc(ax, ay, r, 0, TAU); ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  /* -------------------------------------------------------------- *
+   *  NIGHT PASS  (drawn on top, source-over, in the night's half of
+   *  the pane only) — the street the glass shows when it stops
+   *  reflecting: a horizon, a long lamp, a wet road, and the dark.
+   * -------------------------------------------------------------- */
+  function drawNight(ms) {
+    const t = (ms - S.t0) / 1000;
+    const sillPx = S.sill * W;
+    const h = S.hour;
+    const hy = H * 0.615;   // horizon
+
+    ctx.save();
+    // everything in the night half only
+    ctx.beginPath();
+    ctx.rect(sillPx, 0, W - sillPx, H);
+    ctx.clip();
+
+    // sky: the darkest blue in the frame, with the hour's own residue
+    const sky = ctx.createLinearGradient(0, 0, 0, hy);
+    sky.addColorStop(0, `rgba(7,9,26,${0.90 - 0.10 * h})`);
+    sky.addColorStop(0.62, `rgba(11,18,34,${0.86 - 0.06 * h})`);
+    sky.addColorStop(1, 'rgba(17,29,46,0.82)');
+    ctx.fillStyle = sky;
+    ctx.fillRect(sillPx, 0, W - sillPx, hy);
+
+    // far stars: cheap, quiet, moved only by the hour
+    for (let i = 0; i < 90; i++) {
+      const sx = (hash(i, 3.1) * 1.15) * W;
+      const sy = hash(i, 7.7) * hy * 0.86;
+      const tw = 0.45 + 0.55 * Math.sin(t * (0.25 + hash(i, 9.2)) + i);
+      const al = (0.05 + 0.22 * (1 - h)) * tw;
+      const rr = 0.5 + hash(i, 4.4) * 1.2;
+      ctx.fillStyle = `rgba(211,224,236,${al.toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, rr, 0, TAU); ctx.fill();
+    }
+
+    // one street lamp across the way: a small, hot, honest light
+    const lx = W * 0.745, ly = H * 0.44;
+    const pulse = 0.82 + 0.18 * Math.sin(t * 1.15 + 0.6);
+    const lampG = ctx.createRadialGradient(lx, ly, 0, lx, ly, Math.min(W, H) * 0.34);
+    lampG.addColorStop(0, `rgba(255,138,106,${0.30 * pulse + 0.10})`);
+    lampG.addColorStop(0.10, `rgba(255,90,60,${0.14 * pulse})`);
+    lampG.addColorStop(0.5, `rgba(43,61,82,${0.16})`);
+    lampG.addColorStop(1, 'rgba(4,5,11,0)');
+    ctx.fillStyle = lampG;
+    ctx.fillRect(sillPx, 0, W - sillPx, H);
+
+    // the lamp's mast — a vertical only once you can see it
+    ctx.strokeStyle = `rgba(124,147,166,${0.34})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(lx, ly);
+    ctx.lineTo(lx, hy + 2);
+    ctx.stroke();
+    ctx.fillStyle = `rgba(255,138,106,${0.9})`;
+    ctx.beginPath(); ctx.arc(lx, ly, 1.8, 0, TAU); ctx.fill();
+
+    // the road: the horizon is a wet line, and below it the night's
+    // only motion — a long smear that drifts and never resolves
+    ctx.fillStyle = `rgba(7,9,26,0.93)`;
+    ctx.fillRect(sillPx, hy, W - sillPx, H - hy);
+
+    // the wet line
+    const wet = ctx.createLinearGradient(0, hy - 2, 0, hy + 26);
+    wet.addColorStop(0, `rgba(201,232,238,${0.20 + 0.12 * (1 - h)})`);
+    wet.addColorStop(1, 'rgba(7,9,26,0)');
+    ctx.fillStyle = wet;
+    ctx.fillRect(sillPx, hy - 2, W - sillPx, 28);
+
+    // the smear: a vertical reflection of the street lamp in the wet,
+    // broken into dashes that travel down and thin out
+    for (let i = 0; i < 26; i++) {
+      const phase = (t * (0.05 + 0.03 * hash(i, 1.3)) + hash(i, 2.2)) % 1;
+      const sy = hy + 4 + phase * (H - hy) * 0.92;
+      const ww = (10 + 34 * hash(i, 5.5)) * (0.5 + 0.5 * (1 - phase));
+      const al = (0.16 + 0.22 * (1 - phase)) * (0.55 + 0.45 * Math.sin(t * 0.8 + i));
+      ctx.fillStyle = `rgba(255,138,106,${(+al).toFixed(3)})`;
+      ctx.fillRect(lx - ww * 0.5, sy, ww, 1.4);
+    }
+
+    // a single distant figure on the far pavement, walking the wet line
+    const fx = W * (0.52 + 0.30 * ((t * 0.012) % 1));
+    const fh = H * 0.085;
+    ctx.fillStyle = `rgba(4,5,11,0.9)`;
+    ctx.beginPath();
+    ctx.roundRect(fx - fh * 0.16, hy - fh, fh * 0.32, fh * 1.02, fh * 0.14);
+    ctx.fill();
+
+    // the aperture, over the night too: a hole that is *also* night
+    if (S.reveal > 0 && S.revealAt) {
+      const a = S.reveal, ax = S.revealAt.x * W, ay = S.revealAt.y * H;
+      const r = S.revealAt.r * Math.min(W, H) * (1.15 - a * 0.45);
+      const ag = ctx.createRadialGradient(ax, ay, 0, ax, ay, r);
+      ag.addColorStop(0, `rgba(201,232,238,${0.16 * a})`);
+      ag.addColorStop(1, 'rgba(4,5,11,0)');
+      ctx.fillStyle = ag;
+      ctx.beginPath(); ctx.arc(ax, ay, r, 0, TAU); ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  /* -------------------------------------------------------------- *
+   *  THE LEDGER, drawn over both
+   * -------------------------------------------------------------- */
+  function drawMarks(ms) {
+    const t = (ms - S.t0) / 1000;
+    for (const m of S.marks) {
+      const mx = m.x * W, my = m.y * H;
+      const live = markIsLive(m);
+      const fade = 0.35 + 0.65 * Math.min(1, (m.hour + 0.15));
+
+      // the outline itself: a stroke the hand found, drawn as a
+      // breathing rim — nothing inside it, because a shadow has no
+      // interior, only an edge
+      const rx = Math.max(8, m.rx * H), ry = Math.max(8, m.ry * H);
+      const pulse = 0.86 + 0.14 * Math.sin(t * 0.9 + m.born);
+
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(m.rot + 0.02 * Math.sin(t * 0.4 + m.born));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx * pulse, ry * pulse, 0, 0, TAU);
+
+      if (live) {
+        ctx.strokeStyle = `rgba(255,138,106,${(0.42 + 0.30 * m.hour).toFixed(3)})`;
+        ctx.lineWidth = 1.4;
+        ctx.shadowColor = 'rgba(255,90,60,0.55)';
+        ctx.shadowBlur = 14;
+      } else {
+        ctx.strokeStyle = `rgba(124,147,166,${(0.28 * fade).toFixed(3)})`;
+        ctx.lineWidth = 1.0;
+        ctx.shadowBlur = 0;
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // the hour stamp: a seam across the shadow's face, cold if behind
+      ctx.beginPath();
+      ctx.moveTo(-rx * 0.55, -ry * 0.28);
+      ctx.lineTo(rx * 0.55, -ry * 0.28);
+      ctx.strokeStyle = live
+        ? `rgba(201,232,238,${(0.18 + 0.24 * m.hour).toFixed(3)})`
+        : `rgba(124,147,166,0.14)`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // the hour you touched it, as a line of ticks under the rim
+      const ticks = 5;
+      for (let i = 0; i < ticks; i++) {
+        const on = i < Math.round(m.hour * ticks);
+        ctx.fillStyle = on
+          ? (live ? 'rgba(255,138,106,0.8)' : 'rgba(124,147,166,0.34)')
+          : 'rgba(124,147,166,0.13)';
+        ctx.fillRect(-rx * 0.5 + i * (rx / 4) - 0.5, ry * 0.62, 1.1, 3.4);
+      }
+
+      // a refusal: one expanding ring, then nothing
+      if (m.refuse > 0) {
+        const r = 1 - m.refuse;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx * (1 + r * 1.6), ry * (1 + r * 1.6), 0, 0, TAU);
+        ctx.strokeStyle = `rgba(255,90,60,${(0.55 * m.refuse).toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  function drawGhost(ms) {
+    const t = (ms - S.t0) / 1000;
+    const v = S.view;
+    if (!v.t || v.x > S.sill) return;
+    const hx = v.x * W, hy = v.y * H;
+    const r = Math.min(W, H) * 0.30;
+    // the glass shows you what it would keep: a loose, breathing rim that
+    // is only ever a promise, never yet a finding
+    ctx.save();
+    ctx.setLineDash([3, 7]);
+    ctx.lineDashOffset = -t * 14;
+    ctx.beginPath();
+    ctx.ellipse(hx, hy, r * 0.92, r * 1.06, 0.05 * Math.sin(t * 0.5), 0, TAU);
+    ctx.strokeStyle = `rgba(255,138,106,${(S.held ? 0.26 : 0.13).toFixed(3)})`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /* -------------------------------------------------------------- *
+   *  the hand at the glass
+   * -------------------------------------------------------------- */
+  function drawHand(ms) {
+    const t = (ms - S.t0) / 1000;
+    const v = S.view;
+    if (!v.t) return;
+    const hx = v.x * W, hy = v.y * H;
+    const onMirror = v.x < S.sill;
+
+    // where the hand is, the pane knows its own hour — a faint square
+    ctx.strokeStyle = onMirror
+      ? `rgba(255,138,106,${S.held ? 0.42 : 0.16})`
+      : `rgba(127,191,201,${S.held ? 0.40 : 0.15})`;
+    ctx.lineWidth = 1;
+    const s = 9 + (S.held ? 2.5 * Math.sin(t * 4) : 0);
+    ctx.beginPath();
+    ctx.rect(hx - s, hy - s, s * 2, s * 2);
+    ctx.stroke();
+
+    // a crosshair: the exact spot, no more
+    ctx.beginPath();
+    ctx.moveTo(hx - 2.5, hy); ctx.lineTo(hx + 2.5, hy);
+    ctx.moveTo(hx, hy - 2.5); ctx.lineTo(hx, hy + 2.5);
+    ctx.stroke();
+
+    if (S.held) {
+      const g = ctx.createRadialGradient(hx, hy, 0, hx, hy, 46);
+      g.addColorStop(0, onMirror ? 'rgba(255,138,106,0.13)' : 'rgba(127,191,201,0.11)');
+      g.addColorStop(1, 'rgba(4,5,11,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(hx, hy, 46, 0, TAU); ctx.fill();
+    }
+  }
+
+  /* -------------------------------------------------------------- *
+   *  the room's voice
+   * -------------------------------------------------------------- */
+  const LINES = {
+    idle: [
+      'the sill only moves if you move it.',
+      'quiet is what a room sounds like from the other side.',
+      'nothing here is a door until it is looked at.',
+      'the glass is doing its best not to answer.',
+      'you are not the first silhouette in this pane.',
+      'between the lamp and the street there is one pane of argument.'
+    ],
+    bound: [
+      'found. that outline is yours now — the glass will keep it.',
+      'you walked into it; it is yours; it was already there.',
+      'a stroke of you, left standing at the hour you touched.',
+      'the pane remembers the shape faster than it forgets the hand.'
+    ],
+    crossed: [
+      'for a moment it was a hole. now it is a memory again.',
+      'you were through; the mouth closes at its own speed.',
+      'the night did not move for you; it only opened.',
+      'once, that was a way out of the room.'
+    ],
+    refused: [
+      'that shadow is behind the sill now. you cannot walk into it.',
+      'the sill has passed it. it is a mark, not an opening.',
+      'you left it on the other side of the seam.',
+      'no — the hour there already closed.'
+    ],
+    notyet: [
+      'not yet — bring the seam to the shadow, not the shadow to the seam.',
+      'that outline is still room. the sill has not reached it.',
+      'you are standing in front of it; the glass is not.',
+      'the shadow waits where the seam has not been.'
+    ],
+    passed: [
+      'that one is behind the sill. it was an opening a moment ago.',
+      'the seam has gone past it. no way in now.',
+      'you did that once, and the hour closed behind you.',
+      'past the sill it is only a mark on the room.'
+    ],
+    wrongside: [
+      'that is night, not mirror. press the glass on the room\u2019s side to find something.',
+      'nothing to find out there. the pane only keeps what is in front of the seam.',
+      'that is the street. the street does not remember you.',
+      'the mirror is on this side of the seam.'
+    ],
+    sill: [
+      'the seam moves, and the room becomes less of itself.',
+      'every stop of the sill is a different night outside.',
+      'the mirror gets thinner the further it goes right.',
+      'you are trading the room for the road.'
+    ]
+  };
+
+  function speak(kind, minGap) {
+    const now = performance.now();
+    if (now - S.lastSpeak < (minGap || 2200)) return;
+    const pool = LINES[kind] || LINES.idle;
+    let i = S.speechIdx[kind] || 0;
+    i = (i + 1 + ((Math.random() * (pool.length - 1)) | 0)) % pool.length;
+    S.speechIdx[kind] = i;
+    S.lastSpeak = now;
+    elProse.classList.add('off');
+    setTimeout(() => {
+      elProse.textContent = pool[i];
+      elProse.classList.remove('off');
+    }, 360);
+  }
+
+  /* -------------------------------------------------------------- *
+   *  pointer
+   * -------------------------------------------------------------- */
+  function frame(ms) {
+    const dt = Math.min(0.05, (ms - (S._last || ms)) / 1000);
+    S._last = ms;
+
+    S.hour = hourNow(ms);
+    updateSill(dt);
+    updateReveal(dt);
+
+    // decay the hand's light on the pane
+    if (S.cells) {
+      const a = S.cells.a;
+      for (let i = 0; i < a.length; i++) if (a[i] > 0) a[i] *= (1 - dt * 1.9);
+    }
+
+    // decay refusals
+    for (const m of S.marks) if (m.refuse > 0) m.refuse = Math.max(0, m.refuse - dt * 0.9);
+
+    // while the hand is down, the hour is being pressed into the pane
+    if (S.held) depositLight(S.view.x, S.view.y, dt * 0.9);
+
+    // a pending crossing resolves as soon as the seam has reached it —
+    // and only then. Pressing on a shadow whose seam is still ahead of it
+    // is a request, not a crossing; the finger waits, and if the seam gets
+    // there, so does the hand.
+    if (S.crossPending && markIsLive(S.crossPending)) completeCrossing();
+
+    ctx.fillStyle = S.palette ? S.palette.void : '#04050b';
+    ctx.fillRect(0, 0, W, H);
+    drawReflection(ms);
+    drawNight(ms);
+    drawGhost(ms);
+    drawMarks(ms);
+    drawHand(ms);
+
+    // the clock: not the time of day, the time of the night
+    const hh = Math.floor(((1 - S.hour) * 9 + 5) * 3600);
+    const p2 = n => String(n).padStart(2, '0');
+    elClock.textContent = `${p2(23 - Math.floor(S.hour * 4) % 5)}:${p2(Math.floor((S.hour * 60)) % 60)}:${p2(hh % 60)}`;
+    elState.textContent = `the room: ${S.hour > 0.72 ? 'full lit' : S.hour > 0.44 ? 'lit' : 'failing'}`;
+    elHand.textContent = `${S.view.x.toFixed(2)} · ${S.view.y.toFixed(2)}`;
+
+    requestAnimationFrame(frame);
+  }
+
+  /* -------------------------------------------------------------- *
+   *  input
+   * -------------------------------------------------------------- */
+  function localXY(ev) {
+    const r = cv.getBoundingClientRect();
+    return { x: clamp((ev.clientX - r.left) / r.width, 0, 1), y: clamp((ev.clientY - r.top) / r.height, 0, 1) };
+  }
+
+  /* ---- input: one verb per gesture -------------------------------
+     press on a shadow      -> cross it (if the seam is on it) / refuse
+     press on empty mirror  -> bind a finding at the present hour
+     press behind the seam  -> grab the seam: drag it by hand-travel
+     ------------------------------------------------------------- */
+  let drag = null;   // {x0, sill0} while the seam is being dragged
+
+  function pressAt(p) {
+    S.view.x = p.x; S.view.y = p.y; S.view.t = performance.now();
+    S.held = true;
+
+    const m = markNear(p.x, p.y, { w: W, h: H });
+    if (m) {
+      if (markIsLive(m)) {
+        if (S.boundJustNow && performance.now() - S.boundJustNow < 700) {
+          speak('notyet', 2600);
+        } else {
+          S.crossPending = m;
+        }
+      } else if (m.x < S.sill - SILL_WINDOW) {
+        S.refused++;
+        elRefused.textContent = S.refused;
+        glowRefused(m);
+        speak('passed', 3000);
+      } else {
+        S.refused++;
+        elRefused.textContent = S.refused;
+        glowRefused(m);
+        speak('notyet', 2600);
+      }
+      return;
+    }
+
+    if (p.x < S.sill) {            // empty glass on the mirror's side
+      bindFinding(p.x, p.y);
+      return;
+    }
+
+    drag = { x0: p.x, sill0: S.sillTarget };   // grab the seam
+    speak('wrongside', 4600);
+  }
+
+  function moveAt(p) {
+    S.view.x = p.x; S.view.y = p.y; S.view.t = performance.now();
+    if (!S.held) return;
+    depositLight(p.x, p.y, 0.10);
+    if (drag) {
+      const want = clamp(drag.sill0 + (p.x - drag.x0), 0, 1);
+      const nx = sillSnapped(want);
+      if (nx !== S.sillTarget) { S.sillTarget = nx; speak('sill', 4200); }
+    }
+  }
+
+  function lift() {
+    if (S.held && drag) S.sillTarget = sillSnapped(S.sillTarget);
+    S.held = false;
+    S.holding = false;
+    drag = null;
+  }
+
+  cv.addEventListener('pointerdown', ev => {
+    ev.preventDefault();
+    if (cv.setPointerCapture) { try { cv.setPointerCapture(ev.pointerId); } catch (e) {} }
+    pressAt(localXY(ev));
+  });
+  cv.addEventListener('pointermove', ev => moveAt(localXY(ev)));
+  cv.addEventListener('pointerup', lift);
+  cv.addEventListener('pointercancel', lift);
+  cv.addEventListener('pointerleave', () => { /* seam drag survives a leave */ });
+
+  window.addEventListener('keydown', ev => {
+    if (ev.code === 'Space') {
+      ev.preventDefault();
+      S.held = true;
+      if (S.crossPending === null && S.marks.length) {
+        // space walks through the nearest live mark to the pointer
+        let best = null, bd = 1e9;
+        for (const m of S.marks) {
+          if (!markIsLive(m)) continue;
+          const d = Math.hypot(m.x - S.view.x, m.y - S.view.y);
+          if (d < bd) { bd = d; best = m; }
+        }
+        if (best) { S.crossPending = best; return; }
+      }
+    }
+    if (ev.key === 'r' || ev.key === 'R') {
+      S.crossPending = null;
+      S.seed = (Math.random() * 1e6) | 0;
+      S.marks.length = 0;
+      S.crossed = S.refused = S.bound = 0;
+      elCrossed.textContent = '0'; elRefused.textContent = '0'; elBound.textContent = '0';
+      S.sillTarget = 0.40; S.sill = 0.40;
+      seedBodies();
+      buildCells();
+      speak('idle', 0);
+    }
+  });
+  window.addEventListener('keyup', ev => { if (ev.code === 'Space') release(); });
+
+  /* a new finding: a stroke of the hand, stored as an ellipse whose
+     size the hand's own lingering buys */
+  function bindFinding(x, y) {
+    S.bound++;
+    elBound.textContent = S.bound;
+    // the hand may already be near one of its own marks: then it is the
+    // same finding, repainted at the present hour
+    const near = markNear(x, y, { w: W, h: H }, true);
+    if (near) { near.hour = S.hour; near.born = Math.random() * TAU; S.boundJustNow = 0; return; }
+    const m = {
+      x, y,
+      // a finding is a stroke big enough to stand inside: ~0.05-0.09 of
+      // the frame across, so its footprint can be found again by hand
+      rx: 0.045 + Math.random() * 0.042,
+      ry: 0.055 + Math.random() * 0.065,
+      rot: (Math.random() - 0.5) * 0.6,
+      born: Math.random() * TAU,
+      hour: S.hour,
+      bornSill: S.sill,
+      refuse: 0
+    };
+    if (S.marks.length > 14) S.marks.shift();
+    S.marks.push(m);
+    S.boundJustNow = performance.now();
+    speak('bound', 2400);
+  }
+
+  /* -------------------------------------------------------------- *
+   *  resize + boot
+   * -------------------------------------------------------------- */
+  function resize() {
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W * DPR);
+    cv.height = Math.floor(H * DPR);
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    S.palette = palette();
+    buildCells();
+  }
+
+  window.addEventListener('resize', resize);
+  resize();
+  seedBodies();
+  S.hour = hourNow(performance.now());
+  S.view = { x: 0.4, y: 0.55, t: performance.now() };
+
+  // the room speaks when it is left alone for a while
+  setInterval(() => {
+    const now = performance.now();
+    if (now - S.lastSpeak > 11000) speak('idle', 11000);
+  }, 4200);
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
